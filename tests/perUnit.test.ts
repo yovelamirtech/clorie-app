@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAmount, perUnitFrom } from '../src/utils/perUnit';
+import { parseAmount, perLibraryUnit, perUnitFrom, unitMeasure } from '../src/utils/perUnit';
 
 describe('parseAmount', () => {
   it('reads a whole number followed by a unicode fraction', () => {
@@ -177,5 +177,55 @@ describe('amounts with a thousands separator, known bugs', () => {
 
   it.fails('BUG: parseAmount reads "1,000" as a thousand', () => {
     expect(parseAmount('1,000 יחידות')?.amount).toBe(1000);
+  });
+});
+
+describe('unitMeasure', () => {
+  it('reads the weight or volume one unit stands for', () => {
+    expect(unitMeasure('100 גרם')).toEqual({ measure: 'גרם', amount: 100, state: '' });
+    expect(unitMeasure('גביע (200 גרם)')).toEqual({ measure: 'גרם', amount: 200, state: '' });
+    expect(unitMeasure('100 מ"ל')).toMatchObject({ measure: 'מ"ל', amount: 100 });
+    expect(unitMeasure('גרם')).toMatchObject({ measure: 'גרם', amount: 1 });
+  });
+
+  it('keeps the preparation, whatever its form', () => {
+    expect(unitMeasure('100 גרם יבשים')?.state).toBe(unitMeasure('100 גרם יבש')?.state);
+    expect(unitMeasure('100 גרם מבושל')?.state).not.toBe(unitMeasure('100 גרם יבש')?.state);
+  });
+
+  it('is null for a counted unit', () => {
+    expect(unitMeasure('יחידה')).toBeNull();
+    expect(unitMeasure('פרוסה')).toBeNull();
+    expect(unitMeasure('גביע')).toBeNull();
+  });
+});
+
+describe('perLibraryUnit', () => {
+  it('converts grams to the value per 100 g by the ratio', () => {
+    expect(perLibraryUnit('150 גרם', 300, 15, '100 גרם')).toEqual({ caloriesPerUnit: 200, proteinPerUnit: 10 });
+  });
+
+  it('converts grams to a unit that states its weight', () => {
+    expect(perLibraryUnit('300 גרם', 300, 30, 'גביע (200 גרם)')).toEqual({ caloriesPerUnit: 200, proteinPerUnit: 20 });
+  });
+
+  it('takes a count of the same unit', () => {
+    expect(perLibraryUnit('2 יחידות', 300, 10, 'יחידה')).toEqual({ caloriesPerUnit: 150, proteinPerUnit: 5 });
+    expect(perLibraryUnit('2 גביעים', 400, 20, 'גביע (200 גרם)')).toEqual({ caloriesPerUnit: 200, proteinPerUnit: 10 });
+  });
+
+  it('is null for a count of an item per 100 g, which would take a guess', () => {
+    expect(perLibraryUnit('6 שניצלים קטנים', 510, 30, '100 גרם')).toBeNull();
+    expect(perLibraryUnit('6 יחידות', 510, 30, '100 גרם')).toBeNull();
+  });
+
+  it('is null for grams of an item per unit', () => {
+    expect(perLibraryUnit('200 גרם', 400, 30, 'יחידה')).toBeNull();
+  });
+
+  it('is null across grams and ml, or another preparation', () => {
+    expect(perLibraryUnit('200 מ"ל', 100, 5, '100 גרם')).toBeNull();
+    expect(perLibraryUnit('200 גרם', 300, 10, '100 גרם יבשים')).toBeNull();
+    expect(perLibraryUnit('200 גרם יבשים', 700, 20, '100 גרם יבש')).toEqual({ caloriesPerUnit: 350, proteinPerUnit: 10 });
   });
 });

@@ -182,6 +182,32 @@ describe('useAddFlow, direct to Gemini', () => {
     expect(calls[1].body).toContain('Q: בשמן?');
   });
 
+  it('a unit that differs from the library item\'s leads to a clarification question, and the answer is used', async () => {
+    const schnitzel: LibraryItem = { id: 'sch', name: 'שניצל ביתי מטוגן', aliases: ['שניצל'], unit: 'יחידה', caloriesPerUnit: 250, updatedAt: '' };
+    const unitQuestion = { status: 'needs_clarification', questions: [{ id: 'q1', question: 'כמה שניצלים היו ב-300 גרם?', options: [] }] };
+    const answered = okResult({
+      title: 'שניצל',
+      items: [{ name: 'שניצל ביתי מטוגן', quantity: '300 גרם (2 שניצלים)', calories: 500, protein: 40, libraryItemId: 'sch' }],
+    });
+    const replies = [gemini(unitQuestion), gemini(answered)];
+    const calls = stubNetwork(() => replies.shift() ?? json({}, 500));
+    const hook = await setup({}, [], [schnitzel]);
+    await send(hook, '300 גרם שניצל');
+    await waitFor(() => expect(hook.result.current.store.queue[0]?.phase).toBe('clarify'));
+    // The request carries the rule and the item's unit, so the model can see the mismatch.
+    expect(calls[0].body).toContain('never guess the weight of a unit');
+    expect(calls[0].body).toContain('\\"unit\\":\\"יחידה\\"');
+    const q = hook.result.current.store.queue[0];
+    expect(q.phase === 'clarify' && q.questions[0]).toMatchObject({ question: 'כמה שניצלים היו ב-300 גרם?', options: [] });
+
+    act(() => hook.result.current.flow.answer(q.id, [{ question: 'כמה שניצלים היו ב-300 גרם?', answer: '2' }]));
+    await waitFor(() => expect(hook.result.current.store.entries).toHaveLength(1));
+    expect(calls[1].body).toContain('A: 2');
+    expect(hook.result.current.store.entries[0].items[0]).toMatchObject({ calories: 500, libraryItemId: 'sch' });
+    // Asking changes nothing in the library.
+    expect(hook.result.current.store.library.find((l) => l.id === 'sch')).toMatchObject({ unit: 'יחידה', caloriesPerUnit: 250 });
+  });
+
   it('shows an error card, and "retry" sends it again', async () => {
     const replies = [json({ error: { status: 'INVALID_ARGUMENT', message: 'bad' } }, 400), gemini(okResult())];
     stubNetwork(() => replies.shift() ?? json({}, 500));

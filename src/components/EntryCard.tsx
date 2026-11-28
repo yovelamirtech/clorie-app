@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Entry, EntryItem, LibraryItem } from '../types';
 import { useStore } from '../store/store';
 import { atTime, clockTime, timeLabel, toDateKey, todayKey } from '../utils/dates';
-import { perUnitFrom } from '../utils/perUnit';
+import { perLibraryUnit, perUnitFrom, unitMeasure } from '../utils/perUnit';
 import { withoutMealPrefix } from '../utils/meals';
 import { CALORIE_WARNING, entryCalories, entryTime, fmt1, fmtInt, parseNum, round1 } from '../utils/common';
 import { ConfirmDialog, Dialog } from './Dialog';
@@ -11,6 +11,58 @@ import { Book, Check, Pencil, Trash, Warn } from './Icons';
 import { TimeChip } from './TimeChip';
 
 type Suggestion = { itemId: string; draft: LibraryDraft; isUpdate: boolean; basis: string };
+type Values = { caloriesPerUnit: number; proteinPerUnit: number };
+/** An edited item whose quantity isn't in its library item's unit; `item` has the new values. */
+type Mismatch = { item: EntryItem; libItem: LibraryItem };
+
+/** `libItem` with new per-unit values, for the variant eaten when it has variants. Its unit stays. */
+function updateDraft(libItem: LibraryItem, variantId: string | undefined, values: Values): LibraryDraft {
+  if (!libItem.variants?.length) return { ...libItem, ...values };
+  return { ...libItem, variants: libItem.variants.map((v) => (v.id === variantId ? { ...v, ...values } : v)) };
+}
+
+/**
+ * Asks how to update a library item from an edit whose quantity isn't in the item's unit ("6 שניצלים" for an
+ * item per "100 גרם"): by the amount in the item's unit, which the user types, or as a separate item.
+ */
+function MismatchDialog({ mismatch, onAmount, onSeparate, onClose }: {
+  mismatch: Mismatch;
+  onAmount: (units: number, amountText: string) => void;
+  onSeparate: () => void;
+  onClose: () => void;
+}) {
+  const { item, libItem } = mismatch;
+  const [amount, setAmount] = useState('');
+  const measure = unitMeasure(libItem.unit);
+  const n = parseNum(amount);
+  const valid = n !== null && n > 0;
+  const what = item.quantity || item.name;
+  return (
+    <Dialog title="היחידות לא תואמות" onClose={onClose}>
+      <p className="hint">
+        "{libItem.name}" רשום במאגר לפי {libItem.unit}, והכמות ברישום היא "{what}". אי אפשר לחשב מזה ערך ל{libItem.unit} בלי לנחש, אז המאגר לא עודכן. לעדכן אותו?
+      </p>
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!valid) return;
+          onAmount(measure ? n / measure.amount : n, measure ? `${fmt1(n)} ${measure.measure}` : `${fmt1(n)} × ${libItem.unit}`);
+        }}
+      >
+        <label className="flex flex-col gap-1 text-[0.9rem] font-medium [&_.input]:font-normal">
+          {measure ? `כמה ${measure.measure} היו ב"${what}"?` : `כמה פעמים "${libItem.unit}" היו ב"${what}"?`}
+          <input className="input num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>לא לעדכן</button>
+          <button type="button" className="btn" onClick={onSeparate}>שמירה כפריט נפרד</button>
+          <button type="submit" className="btn btn-primary" disabled={!valid}>עדכון לפי הכמות</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
 
 function ItemRow({ item, onSave, onDelete }: {
   item: EntryItem;
@@ -89,6 +141,7 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteItemId, setDeleteItemId] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
+  const [mismatch, setMismatch] = useState<Mismatch | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -101,35 +154,33 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
     if (calories === item.calories) return;
 
     // Calories were corrected by hand → offer to remember the value in the library.
-    const per = perUnitFrom(item.quantity, calories, protein);
     const existing = item.libraryItemId ? library.find((l) => l.id === item.libraryItemId) : undefined;
-    let draft: LibraryDraft;
-    if (existing?.variants?.length) {
-      // An item with variants: update the variant eaten, when the amount is in the item's unit; otherwise
-      // there's no single value to suggest.
-      const variant = existing.variants.find((v) => v.id === item.variantId);
-      if (!variant || per.unit !== existing.unit) return;
-      draft = {
-        ...existing,
-        variants: existing.variants.map((v) => (v === variant ? { ...v, caloriesPerUnit: per.caloriesPerUnit, proteinPerUnit: per.proteinPerUnit } : v)),
-      };
-    } else if (existing) {
-      draft = { ...existing, unit: per.unit, caloriesPerUnit: per.caloriesPerUnit, proteinPerUnit: per.proteinPerUnit };
-    } else {
-      draft = { name: item.name, aliases: [], ...per, ...(entry.mealType ? { mealTypes: [entry.mealType] } : {}) };
+    const basis = `${item.quantity || item.name} = ${fmtInt(calories)} קלוריות`;
+    if (!existing) {
+      const per = perUnitFrom(item.quantity, calories, protein);
+      const draft: LibraryDraft = { name: item.name, aliases: [], ...per, ...(entry.mealType ? { mealTypes: [entry.mealType] } : {}) };
+      setSuggestion({ itemId: item.id, draft, isUpdate: false, basis });
+      return;
     }
-    setSuggestion({
-      itemId: item.id,
-      draft,
-      isUpdate: !!existing,
-      basis: `${item.quantity || item.name} = ${fmtInt(calories)} קלוריות`,
-    });
+    // An item with variants: only the variant eaten can take the value.
+    if (existing.variants?.length && !existing.variants.some((v) => v.id === item.variantId)) return;
+    // The library item keeps its unit. A quantity that doesn't convert to it for certain changes nothing
+    // until the user says how.
+    const values = perLibraryUnit(item.quantity, calories, protein, existing.unit);
+    if (values) setSuggestion({ itemId: item.id, draft: updateDraft(existing, item.variantId, values), isUpdate: true, basis });
+    else setMismatch({ item: { ...item, calories, protein }, libItem: existing });
   };
 
   const saveToLibrary = (libItem: LibraryItem) => {
     actions.upsertLibraryItem(libItem);
     if (suggestion) {
-      const items = entry.items.map((i) => (i.id === suggestion.itemId ? { ...i, libraryItemId: libItem.id } : i));
+      const items = entry.items.map((i): EntryItem => {
+        if (i.id !== suggestion.itemId) return i;
+        const next: EntryItem = { ...i, libraryItemId: libItem.id };
+        // A variant id belongs to the item it was linked to before.
+        if (libItem.id !== i.libraryItemId) delete next.variantId;
+        return next;
+      });
       actions.updateEntry({ ...entry, items });
     }
     setSuggestion(null);
@@ -255,6 +306,37 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
             }}
           />
         )
+      )}
+
+      {mismatch && (
+        <MismatchDialog
+          mismatch={mismatch}
+          onClose={() => setMismatch(null)}
+          onAmount={(units, amountText) => {
+            const { item, libItem } = mismatch;
+            const values = { caloriesPerUnit: Math.round(item.calories / units), proteinPerUnit: round1(item.protein / units) };
+            setMismatch(null);
+            setSuggestion({
+              itemId: item.id,
+              draft: updateDraft(libItem, item.variantId, values),
+              isUpdate: true,
+              basis: `${item.quantity || item.name} (${amountText}) = ${fmtInt(item.calories)} קלוריות`,
+            });
+          }}
+          onSeparate={() => {
+            const { item, libItem } = mismatch;
+            const per = perUnitFrom(item.quantity, item.calories, item.protein);
+            // A different name, so the AI doesn't confuse the two items.
+            const name = item.name.trim() === libItem.name.trim() ? `${item.name} (${per.unit})` : item.name;
+            setMismatch(null);
+            setSuggestion({
+              itemId: item.id,
+              draft: { name, aliases: [], ...per, ...(entry.mealType ? { mealTypes: [entry.mealType] } : {}) },
+              isUpdate: false,
+              basis: `${item.quantity || item.name} = ${fmtInt(item.calories)} קלוריות`,
+            });
+          }}
+        />
       )}
 
       {suggestion && (

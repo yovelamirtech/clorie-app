@@ -208,6 +208,22 @@ describe('SYSTEM_PROMPT: safety margin', () => {
   });
 });
 
+describe('SYSTEM_PROMPT: unit mismatch with a library item', () => {
+  it('converts only what converts exactly, and never guesses the weight of a unit', () => {
+    expect(SYSTEM_PROMPT).toContain('Unit mismatch: when the stated amount is in a different unit than the library item');
+    expect(SYSTEM_PROMPT).toContain('never guess the weight of a unit or a portion, or the number of units in a weight');
+    // The old rule had the model estimate the weight of a stated amount itself.
+    expect(SYSTEM_PROMPT).not.toContain('first estimate how much the stated amount weighs');
+    expect(SYSTEM_PROMPT).not.toContain('a portion of cooked pasta or mac and cheese is about 220-250 g');
+  });
+
+  it('asks a clarification question about it whatever the difference, unless the note gives the conversion', () => {
+    expect(SYSTEM_PROMPT).toContain("look for the conversion in the item's note");
+    expect(SYSTEM_PROMPT).toContain('say in assumption that you used it');
+    expect(SYSTEM_PROMPT).toContain('a unit mismatch with a library item that its note doesn\'t resolve');
+  });
+});
+
 describe('buildUserMessage', () => {
   it('includes the library, the meal time and the text', () => {
     const msg = buildUserMessage('2 ביצים', lib, { time: '08:15', meal: 'breakfast' });
@@ -240,6 +256,11 @@ describe('buildUserMessage', () => {
     const msg = buildUserMessage('x', withVariants, null);
     expect(msg).toContain('"variants":[{"id":"v1","label":"קטן","caloriesPerUnit":150,"proteinPerUnit":null}]');
     expect(msg.match(/"variants"/g)).toHaveLength(1);
+  });
+
+  it("sends an item's note, where a unit's conversion can be", () => {
+    const withNote = [{ ...lib[0], id: 'cot', name: 'קוטג\'', unit: '100 גרם', note: 'גביע = 250 גרם' }];
+    expect(buildUserMessage('גביע קוטג\'', withNote, null)).toContain('"note":"גביע = 250 גרם"');
   });
 
   it('sends a missing protein value as null', () => {
