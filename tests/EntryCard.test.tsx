@@ -170,6 +170,89 @@ describe('EntryCard', () => {
       expect(screen.getByRole('dialog', { name: 'לשמור במאגר?' })).toBeTruthy();
     });
 
+    describe('keeps the library item\'s unit', () => {
+      const schnitzel = libItem('sch', { name: 'שניצל ביתי מטוגן', unit: '100 גרם', caloriesPerUnit: 250, proteinPerUnit: 18 });
+      const sixSmall = () => entry('e', { mealType: 'dinner', items: [entryItem('a', { name: 'שניצלים קטנים', libraryItemId: 'sch', quantity: '6 שניצלים קטנים', calories: 600, protein: 40 })] });
+
+      it('updates the value per 100 g by the ratio, for an amount in grams', async () => {
+        const { store } = await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'sch', quantity: '200 גרם', calories: 500, protein: 36 })] }), [schnitzel]);
+        await editCalories('560', '40');
+        const dialog = screen.getByRole('dialog', { name: 'לעדכן במאגר?' });
+        expect((within(dialog).getByLabelText('יחידה') as HTMLInputElement).value).toBe('100 גרם');
+        expect((within(dialog).getByLabelText('קלוריות ליחידה') as HTMLInputElement).value).toBe('280');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'עדכון' }));
+        await flush();
+        expect(store().library).toEqual([expect.objectContaining({ id: 'sch', unit: '100 גרם', caloriesPerUnit: 280, proteinPerUnit: 20 })]);
+      });
+
+      it('converts grams to a unit that states its weight', async () => {
+        const cup = libItem('cot', { unit: 'גביע (250 גרם)', caloriesPerUnit: 200 });
+        const { store } = await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'cot', quantity: '125 גרם', calories: 100 })] }), [cup]);
+        await editCalories('120', '10');
+        fireEvent.click(btn('עדכון'));
+        await flush();
+        expect(store().library[0]).toMatchObject({ unit: 'גביע (250 גרם)', caloriesPerUnit: 240 });
+      });
+
+      it('doesn\'t update an item per 100 g from a count of units, and asks how instead', async () => {
+        const { store } = await setup(sixSmall(), [schnitzel]);
+        await editCalories('510');
+        expect(screen.queryByRole('dialog', { name: 'לעדכן במאגר?' })).toBeNull();
+        const dialog = screen.getByRole('dialog', { name: 'היחידות לא תואמות' });
+        expect(dialog.textContent).toContain('"שניצל ביתי מטוגן" רשום במאגר לפי 100 גרם');
+        expect(dialog.textContent).toContain('"6 שניצלים קטנים"');
+        expect(store().library).toEqual([schnitzel]);
+      });
+
+      it('"לא לעדכן" leaves the library as it was, and keeps the edit', async () => {
+        const { store, current } = await setup(sixSmall(), [schnitzel]);
+        await editCalories('510');
+        fireEvent.click(btn('לא לעדכן'));
+        await flush();
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(store().library).toEqual([schnitzel]);
+        expect(current()!.items[0]).toMatchObject({ calories: 510, editedByUser: true, libraryItemId: 'sch' });
+      });
+
+      it('updates the value per 100 g by the weight the user gives, keeping the unit', async () => {
+        const { store } = await setup(sixSmall(), [schnitzel]);
+        await editCalories('510', '36');
+        const amount = screen.getByLabelText('כמה גרם היו ב"6 שניצלים קטנים"?');
+        expect(btn('עדכון לפי הכמות').disabled).toBe(true);
+        fireEvent.change(amount, { target: { value: '300' } });
+        fireEvent.click(btn('עדכון לפי הכמות'));
+        const dialog = screen.getByRole('dialog', { name: 'לעדכן במאגר?' });
+        expect(dialog.textContent).toContain('6 שניצלים קטנים (300 גרם) = 510 קלוריות');
+        expect((within(dialog).getByLabelText('יחידה') as HTMLInputElement).value).toBe('100 גרם');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'עדכון' }));
+        await flush();
+        expect(store().library).toEqual([expect.objectContaining({ id: 'sch', unit: '100 גרם', caloriesPerUnit: 170, proteinPerUnit: 12 })]);
+      });
+
+      it('can save it as a separate item per unit instead, and links the entry to it', async () => {
+        const { store, current } = await setup(sixSmall(), [schnitzel]);
+        await editCalories('510', '36');
+        fireEvent.click(btn('שמירה כפריט נפרד'));
+        const dialog = screen.getByRole('dialog', { name: 'לשמור במאגר?' });
+        expect((within(dialog).getByLabelText('שם') as HTMLInputElement).value).toBe('שניצלים קטנים');
+        expect((within(dialog).getByLabelText('יחידה') as HTMLInputElement).value).toBe('שניצלים קטנים');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'שמירה' }));
+        await flush();
+        const added = store().library.find((l) => l.id !== 'sch')!;
+        expect(added).toMatchObject({ caloriesPerUnit: 85, mealTypes: ['dinner'] });
+        expect(store().library.find((l) => l.id === 'sch')).toEqual(schnitzel);
+        expect(current()!.items[0].libraryItemId).toBe(added.id);
+      });
+
+      it('asks for the number of units for an item per unit given in grams', async () => {
+        const { store } = await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'sch', quantity: '300 גרם', calories: 600 })] }), [libItem('sch', { unit: 'יחידה' })]);
+        await editCalories('510');
+        expect(screen.getByRole('dialog', { name: 'היחידות לא תואמות' })).toBeTruthy();
+        expect(screen.getByLabelText('כמה פעמים "יחידה" היו ב"300 גרם"?')).toBeTruthy();
+        expect(store().library[0]).toMatchObject({ unit: 'יחידה', caloriesPerUnit: 100 });
+      });
+    });
+
     describe('of a library item with variants', () => {
       const variants = [{ id: 's', label: 'קטן', caloriesPerUnit: 100 }, { id: 'l', label: 'גדול', caloriesPerUnit: 300 }];
       const burekas = libItem('b', { variants, caloriesPerUnit: 100, unit: 'יחידה' });
@@ -182,10 +265,22 @@ describe('EntryCard', () => {
         expect(store().library[0].variants!.map((v) => v.caloriesPerUnit)).toEqual([100, 400]);
       });
 
-      it('offers nothing when the amount isn\'t in the item\'s unit', async () => {
-        await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'b', variantId: 'l', quantity: '100 גרם', calories: 600 })] }), [burekas]);
+      it('asks, and changes nothing, when the amount isn\'t in the item\'s unit', async () => {
+        const { store } = await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'b', variantId: 'l', quantity: '100 גרם', calories: 600 })] }), [burekas]);
         await editCalories('800');
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.getByRole('dialog', { name: 'היחידות לא תואמות' })).toBeTruthy();
+        expect(store().library).toEqual([burekas]);
+      });
+
+      it('updates the variant eaten by the number of units the user gives', async () => {
+        const { store } = await setup(entry('e', { items: [entryItem('a', { libraryItemId: 'b', variantId: 'l', quantity: '100 גרם', calories: 600 })] }), [burekas]);
+        await editCalories('800');
+        fireEvent.change(screen.getByLabelText(/כמה פעמים "יחידה"/), { target: { value: '2' } });
+        fireEvent.click(btn('עדכון לפי הכמות'));
+        fireEvent.click(btn('עדכון'));
+        await flush();
+        expect(store().library[0]).toMatchObject({ unit: 'יחידה' });
+        expect(store().library[0].variants!.map((v) => v.caloriesPerUnit)).toEqual([100, 400]);
       });
 
       it('offers nothing when the variant isn\'t known', async () => {

@@ -109,3 +109,49 @@ export function perUnitFrom(quantity: string, calories: number, protein: number)
     proteinPerUnit: round1(protein / amount),
   };
 }
+
+// Preparation words by meaning, so "יבשים" and "יבשה" count as the same state.
+const stateOf = (s: string) =>
+  s
+    .split(/[\s(),.]+/)
+    .filter((w) => STATE_WORDS.has(w))
+    .map((w) => (w.startsWith('יבש') ? 'dry' : w.startsWith('מבושל') ? 'cooked' : 'ready'))
+    .sort()
+    .join(' ');
+
+/**
+ * The weight or volume one library unit stands for: "100 גרם" → 100 גרם, "גביע (200 גרם)" → 200 גרם, "גרם" → 1.
+ * Null for a counted unit ("יחידה", "פרוסה").
+ */
+export function unitMeasure(unit: string): { measure: 'גרם' | 'מ"ל'; amount: number; state: string } | null {
+  const m = unit.match(MEASURE);
+  const word = m ? m[2] : unit.trim().split(/\s+/)[0];
+  const isGram = /^(?:גרם|גר'|ג'|גר)$/.test(word);
+  const isMl = /^(?:מ"ל|מ״ל|מיליליטר|מל)$/.test(word);
+  if (!isGram && !isMl) return null;
+  const amount = m ? Number(m[1].replace(',', '.')) : 1;
+  if (!(amount > 0)) return null;
+  return { measure: isGram ? 'גרם' : 'מ"ל', amount, state: stateOf(unit) };
+}
+
+const bareUnit = (u: string) => u.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Per-unit values of an entry item in a library item's own unit, when its quantity converts to that unit for
+ * certain: the same unit ("2 יחידות" → "יחידה", "2 גביעים" → "גביע (200 גרם)"), or a weight or volume of
+ * the same kind and preparation ("150 גרם" → "100 גרם", "300 גרם" → "גביע (200 גרם)"). Null when it
+ * would take a guess, like "6 שניצלים" for an item per "100 גרם", or "200 גרם" for one per "יחידה".
+ */
+export function perLibraryUnit(quantity: string, calories: number, protein: number, unit: string) {
+  const per = perUnitFrom(quantity, calories, protein);
+  const values = { caloriesPerUnit: per.caloriesPerUnit, proteinPerUnit: per.proteinPerUnit };
+  const from = unitMeasure(per.unit);
+  const to = unitMeasure(unit);
+  if (from && to) {
+    if (from.measure !== to.measure || from.state !== to.state) return null;
+    const f = to.amount / from.amount;
+    return { caloriesPerUnit: Math.round(per.caloriesPerUnit * f), proteinPerUnit: round1(per.proteinPerUnit * f) };
+  }
+  if (from) return null;
+  return bareUnit(per.unit) === bareUnit(unit) ? values : null;
+}
