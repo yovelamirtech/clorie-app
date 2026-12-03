@@ -64,6 +64,14 @@ function MismatchDialog({ mismatch, onAmount, onSeparate, onClose }: {
   );
 }
 
+/** `item` without the safety margin the AI added (its calories already include it). */
+function withoutMargin(item: EntryItem): EntryItem {
+  const next = { ...item };
+  delete next.marginPercent;
+  delete next.marginCalories;
+  return next;
+}
+
 function ItemRow({ item, onSave, onDelete }: {
   item: EntryItem;
   onSave: (calories: number, protein: number) => void;
@@ -92,6 +100,17 @@ function ItemRow({ item, onSave, onDelete }: {
         </div>
         {item.quantity && <div className="text-[0.85rem] text-muted">{item.quantity}</div>}
         {item.assumption && <div className="text-[0.8rem] text-faint mt-0.5">{item.assumption}</div>}
+        {!!item.marginCalories && (
+          <div className="flex flex-wrap items-center gap-x-1.5 text-[0.8rem] text-faint mt-0.5">
+            <span>כולל מרווח ביטחון של {item.marginPercent}% (+{fmtInt(item.marginCalories)})</span>
+            <button
+              className="link-btn"
+              onClick={() => onSave(item.calories - (item.marginCalories ?? 0), item.protein)}
+            >
+              בלי מרווח
+            </button>
+          </div>
+        )}
         {item.calories > CALORIE_WARNING && (
           <div className="flex gap-1 items-center text-[0.8rem] text-warn mt-0.5"><Warn /> ערך גבוה במיוחד, כדאי לבדוק</div>
         )}
@@ -149,7 +168,12 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
   }, [highlight]);
 
   const saveItem = (item: EntryItem, calories: number, protein: number) => {
-    const items = entry.items.map((i) => (i.id === item.id ? { ...i, calories, protein, editedByUser: true } : i));
+    // Calories set by hand (or the margin removed) are exact: the item no longer carries a margin.
+    const items = entry.items.map((i) => {
+      if (i.id !== item.id) return i;
+      const next = { ...i, calories, protein, editedByUser: true };
+      return calories === i.calories ? next : withoutMargin(next);
+    });
     actions.updateEntry({ ...entry, items });
     if (calories === item.calories) return;
 

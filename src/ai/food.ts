@@ -65,9 +65,12 @@ export type NewVariant = { label: string; caloriesPerUnit: number; proteinPerUni
 export type ParsedItem = {
   name: string;
   quantity: string;
-  calories: number;
+  calories: number; // including the margin
   protein: number;
   assumption?: string;
+  /** The safety margin included in calories, in percent and in calories; unset when there is none. */
+  marginPercent?: number;
+  marginCalories?: number;
   libraryItemId?: string;
   variantId?: string;
   newVariant?: NewVariant;
@@ -84,14 +87,18 @@ Respond with a single JSON object that follows the response schema.
 
 Safety margin
 - The user prefers a small safety margin to an exact-looking guess, but not an inflated one. Estimate each thing that the text and the library don't settle (a portion's weight, a unit's size, how much oil, sauce or spread, a food's value per 100 g) at a realistic, typical value: the middle of its realistic range, not the upper part. The exception is the amount of a library item stated in another unit than the item's: see "Unit mismatch" below. Don't call an amount generous ("נדיבה") unless the text says so.
-- Then add one margin to the item's calories, once per item, sized by how uncertain the estimate is: calories = the realistic sum × (1 + margin), rounded. Never add it to each component or ingredient separately as well. Note it briefly in assumption (e.g. "~200 גרם, +10% מרווח").
+- Then choose one margin for the item, once per item, sized by how uncertain the estimate is, and give it in margin as a whole percent (0, 5, 10 or 15). calories is the realistic sum without the margin: the app adds the margin itself and shows it to the user. Never add a margin to calories, to each component or ingredient, or to caloriesPerUnit yourself, and don't mention it in assumption.
 - Margin tiers:
   - About 5%: a simple, single food with a standard unit, where only the unit's typical size is estimated: e.g. a fruit, an egg, a slice of bread, a cup of milk, a packaged product of a known kind.
   - About 10%: home-made or home-cooked food, a dish summed from its ingredients, a portion whose weight you estimated (e.g. "צלחת אורז", "2 מנות"), and cooking oil or butter with an item of its own.
   - About 15%: a restaurant or street-food dish, and anything deep-fried or fried in an amount of oil the text doesn't give.
   - When an item fits more than one tier, use the lower one.
-- Add no margin to an item whose calories are fully given: calories the user wrote, or library per-unit values times an amount the user stated exactly (e.g. "40 גרם", "2 פרוסות"). When the user gives a range (e.g. "כף עד שתי כפות", "100-150 גרם"), use its middle.
-- The numbers in assumption must add up to the item's calories (e.g. a weight times the value per 100 g you state, plus the margin).
+- margin is 0 for an item whose calories are fully given, so nothing about it was estimated:
+  - calories the user wrote;
+  - a value per 100 g, per 100 ml or per unit that the user wrote (e.g. from the package: "45 גרם קורנפלקס, 378 קלוריות ל-100 גרם"), times an amount the user stated exactly;
+  - a matched library item, or one of its variants, whose number of units you worked out without a guess (see "Personal library" below): a count (e.g. "2 פרוסות"), a plain mention of the food that means one unit of it (e.g. "בוריטו ביתי" for an item per "יחידה"), an amount that converts exactly (e.g. "40 גרם" for an item per "100 גרם"), or a conversion that the item's note gives. The library values are the user's own, so they are never estimated, even for a home-made or restaurant food.
+- When the user gives a range (e.g. "כף עד שתי כפות", "100-150 גרם"), use its middle.
+- The numbers in assumption must add up to the item's calories (e.g. a weight times the value per 100 g you state).
 
 Personal library
 - The user message includes the user's personal library as JSON: the user's own values for foods they eat, mostly as printed on Israeli packages (often per 100 g or 100 ml). Treat it as a reference for what one unit of a food is worth, not as a replacement for your own judgment of what was described.
@@ -139,7 +146,7 @@ Saving to the library
 - When saveToLibrary is true, also give:
   - libraryName: a short, generic Hebrew name in the singular (e.g. "נקניקיה", "יוגורט דנונה 3%").
   - libraryUnit: a singular unit (e.g. "יחידה", "פרוסה", "100 גרם", "גביע (200 גרם)").
-  - caloriesPerUnit and proteinPerUnit: the values for one libraryUnit, consistent with the item's calories and protein.
+  - caloriesPerUnit and proteinPerUnit: the values for one libraryUnit, consistent with the item's calories (without the margin) and protein.
   - caloriesStated: true if the user wrote this item's calories explicitly, otherwise false.
 - For items that matched a library item, set saveToLibrary to false (a new version of it goes in newVariantLabel instead).
 
@@ -216,6 +223,19 @@ function perUnitValues(r: Record<string, unknown>): Omit<NewVariant, 'label'> | 
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+const MAX_MARGIN = 25;
+
+/** The margin the AI chose, as a whole percent between 0 and MAX_MARGIN. A fraction (0.05) is read as a percent. */
+function marginPercent(v: unknown): number {
+  const n = toNum(v);
+  if (n === null || n <= 0) return 0;
+  return Math.min(Math.round(n > 0 && n < 1 ? n * 100 : n), MAX_MARGIN);
+}
+
+/** Per-unit values with the item's margin, so they stay consistent with its calories. */
+const withMargin = <T extends { caloriesPerUnit: number }>(v: T, percent: number): T =>
+  percent ? { ...v, caloriesPerUnit: Math.round(v.caloriesPerUnit * (1 + percent / 100)) } : v;
+
 /**
  * The variant of a matched library item: an existing one by id (or by a label it already has), or a new
  * one to add. Nothing for an item without variants, or when the version wasn't named.
@@ -262,15 +282,23 @@ export function validateResult(input: unknown, library: LibraryItem[]): FoodResu
       const libId = libItem?.id;
       const assumption = isStr(r.assumption) && r.assumption.trim() ? r.assumption.trim() : undefined;
       const newLibraryItem = libId ? undefined : parseNewLibraryItem(r);
+      const variant = libItem ? parseVariant(r, libItem) : {};
+      // The values of a library item (or of a variant it has) are the user's own, and calories the user wrote
+      // are given too: nothing was estimated, so no margin, whatever the AI said.
+      const fromLibrary = !!libItem && !variant.newVariant && (!libItem.variants?.length || !!variant.variantId);
+      const percent = fromLibrary || r.caloriesStated === true ? 0 : marginPercent(r.margin);
+      const base = Math.round(calories);
+      const added = Math.round((base * percent) / 100);
       return {
         name: r.name.trim(),
         quantity: isStr(r.quantity) ? r.quantity.trim() : '',
-        calories: Math.round(calories),
+        calories: base + added,
         protein: round1(protein),
         assumption,
+        ...(added > 0 ? { marginPercent: percent, marginCalories: added } : {}),
         libraryItemId: libId,
-        ...(libItem ? parseVariant(r, libItem) : {}),
-        ...(newLibraryItem ? { newLibraryItem } : {}),
+        ...(variant.newVariant ? { ...variant, newVariant: withMargin(variant.newVariant, percent) } : variant),
+        ...(newLibraryItem ? { newLibraryItem: withMargin(newLibraryItem, percent) } : {}),
       };
     });
     const title = isStr(o.title) && o.title.trim() ? withoutMealPrefix(o.title) : items.map((i) => i.name).slice(0, 3).join(', ');

@@ -44,6 +44,8 @@ export type EntryItem = {
   calories: number;
   protein: number;
   assumption?: string;
+  marginPercent?: number; // safety margin the AI added, included in calories; unset = none
+  marginCalories?: number;
   libraryItemId?: string;
   variantId?: string; // which of the library item's variants
   editedByUser?: boolean;

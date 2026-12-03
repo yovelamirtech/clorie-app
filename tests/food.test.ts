@@ -164,6 +164,70 @@ describe('validateResult: variants', () => {
   });
 });
 
+describe('validateResult: safety margin', () => {
+  const mlib: LibraryItem[] = [
+    ...lib,
+    {
+      id: 'burrito', name: 'בוריטו', aliases: [], unit: 'יחידה', caloriesPerUnit: 600, updatedAt: '',
+      variants: [{ id: 'home', label: 'ביתי', caloriesPerUnit: 600 }],
+    },
+  ];
+  const first = (extra: Record<string, unknown>) => {
+    const res = validateResult({ status: 'ok', items: [{ name: 'x', quantity: '1', calories: 200, protein: 5, ...extra }] }, mlib);
+    if (res.status !== 'ok') throw new Error('expected ok');
+    return res.items[0];
+  };
+
+  it('adds the margin to the calories and keeps it on the item', () => {
+    expect(first({ margin: 5 })).toMatchObject({ calories: 210, marginPercent: 5, marginCalories: 10, protein: 5 });
+    expect(first({ calories: 233, margin: 10 })).toMatchObject({ calories: 256, marginCalories: 23 });
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['0', 0],
+    ['negative', -5],
+    ['not a number', 'a bit'],
+  ])('adds nothing when the margin is %s', (_, margin) => {
+    const it = first({ margin });
+    expect(it.calories).toBe(200);
+    expect(it).not.toHaveProperty('marginPercent');
+    expect(it).not.toHaveProperty('marginCalories');
+  });
+
+  it('reads a fraction as a percent, and caps the margin at 25%', () => {
+    expect(first({ margin: 0.1 })).toMatchObject({ calories: 220, marginPercent: 10 });
+    expect(first({ margin: 80 })).toMatchObject({ calories: 250, marginPercent: 25 });
+  });
+
+  it('adds no margin to a library item, or a variant it has, whatever the AI said', () => {
+    expect(first({ libraryItemId: 'egg', calories: 73, margin: 5 })).toMatchObject({ calories: 73 });
+    const burrito = first({ libraryItemId: 'burrito', variantId: 'home', calories: 600, margin: 5 });
+    expect(burrito).toMatchObject({ calories: 600, variantId: 'home' });
+    expect(burrito).not.toHaveProperty('marginCalories');
+  });
+
+  it('keeps the margin of a library item whose version is unknown or new', () => {
+    expect(first({ libraryItemId: 'burrito', calories: 600, margin: 10 })).toMatchObject({ calories: 660 });
+    const fresh = first({ libraryItemId: 'burrito', newVariantLabel: 'מסעדה', calories: 800, caloriesPerUnit: 800, proteinPerUnit: 30, margin: 15 });
+    expect(fresh).toMatchObject({ calories: 920, marginPercent: 15 });
+    // The new variant's value stays consistent with the item's calories.
+    expect(fresh.newVariant).toMatchObject({ label: 'מסעדה', caloriesPerUnit: 920, proteinPerUnit: 30 });
+  });
+
+  it('adds no margin to calories the user wrote', () => {
+    const it = first({ margin: 5, saveToLibrary: true, libraryName: 'n', libraryUnit: 'u', caloriesPerUnit: 200, caloriesStated: true });
+    expect(it.calories).toBe(200);
+    expect(it.newLibraryItem).toMatchObject({ caloriesPerUnit: 200, statedByUser: true });
+  });
+
+  it('adds the margin to a suggested library item too', () => {
+    const it = first({ quantity: '2 יחידות', margin: 10, saveToLibrary: true, libraryName: 'n', libraryUnit: 'יחידה', caloriesPerUnit: 100 });
+    expect(it).toMatchObject({ calories: 220 });
+    expect(it.newLibraryItem).toMatchObject({ caloriesPerUnit: 110 });
+  });
+});
+
 describe('validateResult: needs_clarification', () => {
   it('normalizes questions and limits them to 4, with up to 4 options', () => {
     const questions = Array.from({ length: 5 }, (_, i) => ({
@@ -205,6 +269,21 @@ describe('SYSTEM_PROMPT: safety margin', () => {
     expect(SYSTEM_PROMPT).toContain('use the lower one');
     expect(SYSTEM_PROMPT).toContain('the 15% margin may bring a dish toward their top');
     expect(SYSTEM_PROMPT).not.toContain('the 10% margin');
+  });
+});
+
+describe('SYSTEM_PROMPT: the margin is a field of its own', () => {
+  it('asks for calories without the margin, and the margin in percent', () => {
+    expect(SYSTEM_PROMPT).toContain('give it in margin as a whole percent (0, 5, 10 or 15)');
+    expect(SYSTEM_PROMPT).toContain('calories is the realistic sum without the margin');
+    expect(SYSTEM_PROMPT).not.toContain('calories = the realistic sum × (1 + margin)');
+    expect(SYSTEM_PROMPT).not.toContain('+10% מרווח');
+  });
+
+  it('gives no margin to library items, including a plain mention of one unit, or to a value the user wrote', () => {
+    expect(SYSTEM_PROMPT).toContain('a plain mention of the food that means one unit of it');
+    expect(SYSTEM_PROMPT).toContain('even for a home-made or restaurant food');
+    expect(SYSTEM_PROMPT).toContain('a value per 100 g, per 100 ml or per unit that the user wrote');
   });
 });
 

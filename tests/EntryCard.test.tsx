@@ -291,6 +291,41 @@ describe('EntryCard', () => {
     });
   });
 
+  describe('the safety margin', () => {
+    const withMargin = entryItem('a', { name: 'קורנפלקס', quantity: '45 גרם', calories: 179, protein: 3, marginPercent: 5, marginCalories: 9 });
+
+    it('shows the margin included in the calories', async () => {
+      await setup(entry('e', { items: [withMargin] }));
+      expect(screen.getByText('כולל מרווח ביטחון של 5% (+9)')).toBeTruthy();
+    });
+
+    it('shows nothing for an item without a margin', async () => {
+      await setup(entry('e'));
+      expect(screen.queryByText(/מרווח ביטחון/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'בלי מרווח' })).toBeNull();
+    });
+
+    it('can be removed, which marks the item as edited and offers the exact value to the library', async () => {
+      const { current } = await setup(entry('e', { items: [withMargin] }));
+      fireEvent.click(btn('בלי מרווח'));
+      await flush();
+      expect(current()!.items[0]).toMatchObject({ calories: 170, protein: 3, editedByUser: true });
+      expect(current()!.items[0]).not.toHaveProperty('marginPercent');
+      expect(current()!.items[0]).not.toHaveProperty('marginCalories');
+      expect(screen.queryByText(/מרווח ביטחון/)).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'לשמור במאגר?' }).textContent).toContain('45 גרם = 170 קלוריות');
+    });
+
+    it('goes away when the calories are edited by hand, and stays when only the protein is', async () => {
+      const { current } = await setup(entry('e', { items: [withMargin] }));
+      await editCalories('179', '4');
+      expect(current()!.items[0]).toMatchObject({ marginCalories: 9, protein: 4 });
+      await editCalories('150');
+      expect(current()!.items[0]).toMatchObject({ calories: 150 });
+      expect(current()!.items[0]).not.toHaveProperty('marginCalories');
+    });
+  });
+
   describe('deleting', () => {
     it('deletes one item of several, after asking', async () => {
       const { current } = await setup(entry('e', { items: [entryItem('a', { name: 'ביצה' }), entryItem('b', { name: 'לחם' })] }));
