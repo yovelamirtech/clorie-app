@@ -50,6 +50,24 @@ describe('Composer', () => {
     expect(screen.getByText('בהתחלה')).toBeTruthy();
   });
 
+  it('closes the keyboard when the page is dragged', () => {
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    const { box } = setup('');
+    box.focus();
+    fireEvent.touchMove(outside);
+    expect(document.activeElement).not.toBe(box);
+    outside.remove();
+  });
+
+  it('keeps the keyboard when dragging inside the composer', () => {
+    const { box } = setup('', { top: <div>למעלה</div> });
+    box.focus();
+    fireEvent.touchMove(screen.getByText('למעלה'));
+    fireEvent.touchMove(box);
+    expect(document.activeElement).toBe(box);
+  });
+
   it('gives back the room it reserved when it goes away', () => {
     document.documentElement.style.setProperty('--composer-h', '80px');
     const { unmount } = setup('');

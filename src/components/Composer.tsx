@@ -36,6 +36,19 @@ export function Composer({ value, onChange, onSend, top, start, placeholder = '×
     };
   }, []);
 
+  // Dragging the page closes the keyboard, as in chat apps. With it open, iOS pans the
+  // screen under the fixed composer and the --kb updates lag behind, so the bar jitters.
+  useEffect(() => {
+    const onTouchMove = (e: TouchEvent) => {
+      const box = ta.current;
+      if (!box || document.activeElement !== box) return;
+      if (e.target instanceof Node && wrap.current?.contains(e.target)) return;
+      box.blur();
+    };
+    document.addEventListener('touchmove', onTouchMove, { passive: true });
+    return () => document.removeEventListener('touchmove', onTouchMove);
+  }, []);
+
   const canSend = value.trim().length > 0;
 
   return (
