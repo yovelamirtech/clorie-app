@@ -82,7 +82,7 @@ export const flush = () => act(async () => {});
 export async function renderStored(ui: ReactNode, data: Partial<Omit<AppData, 'settings'>> & { settings?: Settings } = {}) {
   kv.set('settings', data.settings ?? settings());
   kv.set('library', data.library ?? []);
-  for (const k of ['entries', 'ui', 'queue', 'jobs'] as const) if (data[k]) kv.set(k, data[k]);
+  for (const k of ['entries', 'weights', 'ui', 'queue', 'jobs'] as const) if (data[k]) kv.set(k, data[k]);
 
   let latest: ReturnType<typeof useStore> | undefined;
   const Spy = () => {

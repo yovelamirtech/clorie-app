@@ -23,6 +23,7 @@ describe('loadAll', () => {
     expect(d.entries).toEqual([]);
     expect(d.queue).toEqual([]);
     expect(d.jobs).toEqual({});
+    expect(d.weights).toEqual([]);
     expect(d.library).toEqual(seedLibrary());
     expect(kv.get('library')).toEqual(seedLibrary());
   });
@@ -56,6 +57,7 @@ describe('saveAll / wipeAll', () => {
     const d = await loadAll();
     d.settings.apiKey = 'k';
     d.entries = [{ id: 'e', date: '2026-10-22', createdAt: '', originalText: '', title: 't', items: [] }];
+    d.weights = [{ date: '2026-10-22', kg: 72.4, updatedAt: '2026-10-22T08:00:00.000Z' }];
     await saveAll(d);
     expect(await loadAll()).toEqual(d);
   });

@@ -56,7 +56,7 @@ describe('StoreProvider', () => {
     expect(result.current.settings).toEqual(settings);
     expect(result.current.entries).toEqual([entry('e1')]);
     expect(result.current.library).toEqual([item('egg')]);
-    expect(result.current).toMatchObject({ ui: {}, queue: [], jobs: {} });
+    expect(result.current).toMatchObject({ weights: [], ui: {}, queue: [], jobs: {} });
   });
 
   it('renders nothing until the data is loaded', () => {
@@ -112,6 +112,20 @@ describe('store actions', () => {
     expect(kv.get('library')).toEqual([item('bread')]);
   });
 
+  it('setWeight keeps one weight per day, and removes it with null', async () => {
+    const { result } = await setup();
+    act(() => result.current.actions.setWeight('2026-10-01', 72));
+    act(() => result.current.actions.setWeight('2026-11-01', 71.5));
+    act(() => result.current.actions.setWeight('2026-10-01', 72.3));
+    expect(result.current.weights.map((w) => [w.date, w.kg])).toEqual([['2026-11-01', 71.5], ['2026-10-01', 72.3]]);
+    expect(result.current.weights[0].updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    act(() => result.current.actions.setWeight('2026-11-01', null));
+    expect(result.current.weights.map((w) => w.date)).toEqual(['2026-10-01']);
+    await flush();
+    expect(kv.get('weights')).toEqual(result.current.weights);
+  });
+
   it('updates in a row each see the previous one', async () => {
     const { result } = await setup();
     act(() => {
@@ -141,7 +155,7 @@ describe('store actions', () => {
 
   it('replaceAll saves everything, then shows it', async () => {
     const { result } = await setup();
-    const next = { settings: { ...settings, dailyTarget: 1500 }, entries: [entry('e9')], library: [item('x')], ui: {}, queue: [], jobs: {} };
+    const next = { settings: { ...settings, dailyTarget: 1500 }, entries: [entry('e9')], library: [item('x')], weights: [], ui: {}, queue: [], jobs: {} };
     await act(() => result.current.actions.replaceAll(next));
     expect(result.current.entries).toEqual([entry('e9')]);
     expect(kv.get('settings')).toEqual(next.settings);

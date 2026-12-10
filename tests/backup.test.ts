@@ -43,8 +43,11 @@ const data = (extra: Partial<AppData> = {}): AppData => ({
   ui: {},
   queue: [],
   jobs: {},
+  weights: [],
   ...extra,
 });
+
+const weight = (date: string, kg: number, updatedAt = '2026-10-01T08:00:00.000Z') => ({ date, kg, updatedAt });
 
 describe('buildBackup', () => {
   it('leaves the API key and relay password out', () => {
@@ -56,10 +59,11 @@ describe('buildBackup', () => {
   });
 
   it('round-trips through parseBackup', () => {
-    const d = data({ entries: [entry('e1', { mealType: 'breakfast' }), entry('e2', { planned: true, eatenAt: '2026-10-23T10:00:00.000Z' })], library: [libItem('l1', 'x', { mealTypes: ['snack'], unverified: true })] });
+    const d = data({ entries: [entry('e1', { mealType: 'breakfast' }), entry('e2', { planned: true, eatenAt: '2026-10-23T10:00:00.000Z' })], library: [libItem('l1', 'x', { mealTypes: ['snack'], unverified: true })], weights: [weight('2026-10-01', 72.4)] });
     const parsed = parseBackup(JSON.stringify(buildBackup(d)));
     expect(parsed.entries).toEqual(d.entries);
     expect(parsed.library).toEqual(d.library);
+    expect(parsed.weights).toEqual(d.weights);
     expect(parsed.settings).toMatchObject({ dailyTarget: 1800, model: 'gemini-3.8-flash', provider: 'gemini', onboardingDone: true });
   });
 });
@@ -77,8 +81,20 @@ describe('parseBackup', () => {
     ['an entry with a bad time', file({ entries: [entry('e', { eatenAt: 'later' })] }), 'הרישומים בקובץ פגומים.'],
     ['an entry with a bad planned flag', file({ entries: [entry('e', { planned: 'yes' } as unknown as Partial<Entry>)] }), 'הרישומים בקובץ פגומים.'],
     ['an entry item without protein', file({ entries: [{ ...entry('e'), items: [{ id: 'i', name: 'x', calories: 1 }] }] }), 'הרישומים בקובץ פגומים.'],
+    ['weights that aren\'t a list', file({ weights: {} }), 'נתוני המשקל בקובץ פגומים.'],
+    ['a weight with a bad date', file({ weights: [weight('1/10/2026', 72)] }), 'נתוני המשקל בקובץ פגומים.'],
+    ['a weight that isn\'t a number', file({ weights: [weight('2026-10-01', '72' as never)] }), 'נתוני המשקל בקובץ פגומים.'],
+    ['a weight of zero', file({ weights: [weight('2026-10-01', 0)] }), 'נתוני המשקל בקובץ פגומים.'],
   ])('rejects %s', (_, text, message) => {
     expect(() => parseBackup(text)).toThrow(message);
+  });
+
+  it('reads a backup made before weights were logged as having none', () => {
+    expect(parseBackup(file()).weights).toEqual([]);
+  });
+
+  it('keeps the weights, without fields this version doesn\'t know', () => {
+    expect(parseBackup(file({ weights: [{ ...weight('2026-10-01', 72.4), extra: 1 }] })).weights).toEqual([weight('2026-10-01', 72.4)]);
   });
 
   it('fills in missing settings', () => {
@@ -119,6 +135,7 @@ describe('mergeBackup', () => {
     settings: { dailyTarget: 2200, model: 'm', onboardingDone: true },
     library: [],
     entries: [],
+    weights: [],
     ...extra,
   });
 
@@ -143,6 +160,15 @@ describe('mergeBackup', () => {
     expect(out.library.map((i) => i.name)).toEqual(['new', 'mine', 'c']);
   });
 
+  it('keeps one weight per day, the newer one winning', () => {
+    const cur = data({ weights: [weight('2026-10-01', 72, '2026-10-01T08:00:00.000Z'), weight('2026-10-15', 71, '2026-10-15T08:00:00.000Z')] });
+    const out = mergeBackup(
+      cur,
+      backup({ weights: [weight('2026-10-01', 73, '2026-10-02T08:00:00.000Z'), weight('2026-10-15', 70, '2026-10-14T08:00:00.000Z'), weight('2026-11-01', 69)] }),
+    );
+    expect(out.weights.map((w) => [w.date, w.kg])).toEqual([['2026-10-01', 73], ['2026-10-15', 71], ['2026-11-01', 69]]);
+  });
+
   it('keeps the current daily target and secrets, taking the backup target only when none is set', () => {
     expect(mergeBackup(data(), backup()).settings).toMatchObject({ dailyTarget: 1800, apiKey: 'secret-key', relayToken: 'secret-token' });
     const noTarget = data({ settings: { ...settings, dailyTarget: null, onboardingDone: false } });
@@ -158,12 +184,14 @@ describe('replaceWithBackup', () => {
     settings: { dailyTarget: 2200, model: 'gemini-other', onboardingDone: true, ...s },
     library: [libItem('z', 'x')],
     entries: [entry('e9')],
+    weights: [weight('2026-11-01', 69)],
   });
 
   it('replaces entries, library and target, and keeps the secrets', () => {
     const out = replaceWithBackup(data(), backup({ provider: 'gemini' }));
     expect(out.entries.map((e) => e.id)).toEqual(['e9']);
     expect(out.library.map((i) => i.id)).toEqual(['z']);
+    expect(out.weights).toEqual([weight('2026-11-01', 69)]);
     expect(out.settings).toMatchObject({ dailyTarget: 2200, model: 'gemini-other', apiKey: 'secret-key', relayToken: 'secret-token' });
   });
 

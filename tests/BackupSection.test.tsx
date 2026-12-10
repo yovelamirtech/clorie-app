@@ -10,7 +10,7 @@ import type { AppData } from '../src/services/db';
 vi.mock('idb-keyval', () => import('./helpers/idb'));
 
 const data = (extra: Partial<AppData> = {}): AppData => ({
-  settings: settings(), entries: [entry('mine')], library: [libItem('mine')], ui: {}, queue: [], jobs: {}, ...extra,
+  settings: settings(), entries: [entry('mine')], library: [libItem('mine')], weights: [], ui: {}, queue: [], jobs: {}, ...extra,
 });
 const setup = () => renderStored(<BackupSection />, data());
 const btn = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
@@ -33,6 +33,12 @@ describe('BackupSection', () => {
       await setup();
       fireEvent.click(btn('ייצוא'));
       await screen.findByText('הגיבוי נוצר: 1 רישומים, 1 פריטי מאגר.');
+    });
+
+    it('counts the logged weights too, when there are any', async () => {
+      await renderStored(<BackupSection />, data({ weights: [{ date: '2026-10-01', kg: 72, updatedAt: '' }] }));
+      fireEvent.click(btn('ייצוא'));
+      await screen.findByText('הגיבוי נוצר: 1 רישומים, 1 פריטי מאגר, 1 שקילות.');
     });
 
     it('says nothing when the share sheet was cancelled', async () => {

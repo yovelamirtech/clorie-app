@@ -4,20 +4,21 @@ import type { SuggestFlow } from '../hooks/suggestFlow';
 import { useStore } from '../store/store';
 import type { MealType } from '../types';
 import { todayKey } from '../utils/dates';
-import { entryTime, sumCalories, sumProtein } from '../utils/common';
+import { entryTime, fmt1, sumCalories, sumProtein } from '../utils/common';
 import { learnMealType } from '../utils/meals';
 import { quickPickEntry, quickPicks, type QuickPick } from '../utils/quickPicks';
 import { Composer } from '../components/Composer';
 import { DateHeader } from '../components/DateHeader';
 import { DaySummary } from '../components/DaySummary';
 import { EntryCard } from '../components/EntryCard';
-import { Plus, Refresh } from '../components/Icons';
+import { Plus, Refresh, Scale } from '../components/Icons';
 import { ConfirmDialog } from '../components/Dialog';
 import { ManualEntryForm } from '../components/ManualEntryForm';
 import { MealSuggest } from '../components/MealSuggest';
 import { PendingCard } from '../components/PendingCard';
 import { QuickPicks } from '../components/QuickPicks';
 import { MealTags } from '../components/MealTags';
+import { WeightForm } from '../components/WeightForm';
 
 type Props = {
   date: string;
@@ -27,11 +28,12 @@ type Props = {
 };
 
 export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
-  const { entries, library, settings, actions } = useStore();
+  const { entries, library, settings, weights, actions } = useStore();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [addingManual, setAddingManual] = useState(false);
   const [confirmRecalc, setConfirmRecalc] = useState(false);
+  const [editingWeight, setEditingWeight] = useState(false);
   // The meal marked for the next message or quick pick; null = by the time. Cleared on another day.
   const [meal, setMeal] = useState<MealType | null>(null);
   useEffect(() => setMeal(null), [date]);
@@ -48,6 +50,12 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
   const plannedCalories = sumCalories(dayEntries.filter((e) => e.planned).flatMap((e) => e.items));
   // Entries a recalculation would send again: worked out by the AI, unchanged by hand, not already on their way.
   const recalcCount = dayEntries.filter((e) => canRecalc(e) && !flow.queue.some((q) => q.recalcOf === e.id)).length;
+  const weight = weights.find((w) => w.date === date);
+  // The latest weight logged before this day, as a hint when logging a new one.
+  const previousWeight = useMemo(
+    () => weights.filter((w) => w.date < date).reduce<typeof weights[number] | undefined>((a, w) => (!a || w.date > a.date ? w : a), undefined),
+    [weights, date],
+  );
   const picks = useMemo(() => quickPicks(entries, library, new Date(), undefined, meal ?? undefined), [entries, library, meal]);
 
   const addPick = (pick: QuickPick): string => {
@@ -126,6 +134,11 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
               <Refresh size={18} /> חישוב מחדש
             </button>
           )}
+          {!isFuture && (
+            <button className="btn text-muted" onClick={() => setEditingWeight(true)}>
+              <Scale size={18} /> משקל{weight && <>: <span className="num">{fmt1(weight.kg)}</span></>}
+            </button>
+          )}
         </div>
 
         <QuickPicks picks={picks} onPick={addPick} onUndo={actions.deleteEntry} />
@@ -147,6 +160,23 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
           onConfirm={() => {
             setConfirmRecalc(false);
             flow.recalc(date);
+          }}
+        />
+      )}
+
+      {editingWeight && (
+        <WeightForm
+          date={date}
+          current={weight?.kg}
+          previous={previousWeight?.kg}
+          onCancel={() => setEditingWeight(false)}
+          onSave={(kg) => {
+            actions.setWeight(date, kg);
+            setEditingWeight(false);
+          }}
+          onDelete={() => {
+            actions.setWeight(date, null);
+            setEditingWeight(false);
           }}
         />
       )}

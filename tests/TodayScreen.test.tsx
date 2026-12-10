@@ -322,4 +322,42 @@ describe('TodayScreen', () => {
       expect(dialog.textContent).toContain('2 רישומים יישלחו');
     });
   });
+
+  describe('weight', () => {
+    const weightBtn = () => btn(/^משקל/);
+    const w = (date: string, kg: number) => ({ date, kg, updatedAt: '2026-10-01T08:00:00.000Z' });
+
+    it('logs the day\'s weight and shows it on the button', async () => {
+      const { store } = await setup();
+      expect(weightBtn().textContent?.trim()).toBe('משקל');
+      fireEvent.click(weightBtn());
+      fireEvent.change(within(screen.getByRole('dialog')).getByRole('textbox'), { target: { value: '72.4' } });
+      fireEvent.click(btn('שמירה'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(store().weights).toMatchObject([{ date: TODAY, kg: 72.4 }]);
+      expect(weightBtn().textContent?.trim()).toBe('משקל: 72.4');
+    });
+
+    it('logs a weight on a past day, hinting with the latest weight before it', async () => {
+      const { store } = await setup({ weights: [w('2026-09-01', 75), w('2026-10-01', 74), w(TODAY, 73)] }, YESTERDAY);
+      fireEvent.click(weightBtn());
+      expect(screen.getByRole('dialog', { name: 'משקל: אתמול' }).textContent).toContain('בפעם הקודמת: 74 ק״ג');
+      fireEvent.change(screen.getByRole('textbox', { name: /משקל/ }), { target: { value: '73.5' } });
+      fireEvent.click(btn('שמירה'));
+      expect(store().weights.find((x) => x.date === YESTERDAY)?.kg).toBe(73.5);
+    });
+
+    it('changes and deletes the day\'s weight', async () => {
+      const { store } = await setup({ weights: [w(TODAY, 73)] });
+      fireEvent.click(weightBtn());
+      fireEvent.click(btn('מחיקה'));
+      expect(store().weights).toEqual([]);
+      expect(weightBtn().textContent?.trim()).toBe('משקל');
+    });
+
+    it('isn\'t offered for tomorrow', async () => {
+      await setup({}, TOMORROW);
+      expect(screen.queryByRole('button', { name: /^משקל/ })).toBeNull();
+    });
+  });
 });
