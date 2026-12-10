@@ -32,3 +32,7 @@ export const Clock = ({ size = 18 }: P) => svg(size, <><circle cx="12" cy="12" r
 export const Check = ({ size = 18 }: P) => svg(size, <path d="M20 6 9 17l-5-5" />);
 export const Refresh = ({ size = 18 }: P) =>
   svg(size, <><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8" /><path d="M21 3v5h-5" /></>);
+export const Calendar = ({ size = 18 }: P) =>
+  svg(size, <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4" /><path d="M8 3v4" /><path d="M3 10h18" /></>);
+export const Scale = ({ size = 18 }: P) =>
+  svg(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M8.5 9a5 5 0 0 1 7 0" /><path d="m12 9.5 1.5-1.5" /></>);

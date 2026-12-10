@@ -1,5 +1,5 @@
 import type { AppData } from './db';
-import type { Entry, LibraryItem, LibraryVariant, Settings } from '../types';
+import type { Entry, LibraryItem, LibraryVariant, Settings, WeightEntry } from '../types';
 import { todayKey } from '../utils/dates';
 import { isMealType, mealTypesFrom } from '../utils/meals';
 
@@ -13,6 +13,7 @@ export type Backup = {
   settings: Omit<Settings, 'apiKey' | 'relayToken'>;
   library: LibraryItem[];
   entries: Entry[];
+  weights: WeightEntry[]; // missing from backups made before weights were logged
 };
 
 export function buildBackup(d: AppData): Backup {
@@ -20,7 +21,7 @@ export function buildBackup(d: AppData): Backup {
   const { apiKey: _key, relayToken: _token, ...settings } = d.settings;
   void _key;
   void _token;
-  return { app: APP_ID, version: VERSION, exportedAt: new Date().toISOString(), settings, library: d.library, entries: d.entries };
+  return { app: APP_ID, version: VERSION, exportedAt: new Date().toISOString(), settings, library: d.library, entries: d.entries, weights: d.weights };
 }
 
 /** Share the backup as a file (iOS share sheet) when possible, otherwise download it. */
@@ -84,6 +85,10 @@ function checkEntry(v: unknown): v is Entry {
   );
 }
 
+function checkWeight(v: unknown): v is WeightEntry {
+  return isObj(v) && isStr(v.date) && /^\d{4}-\d{2}-\d{2}$/.test(v.date) && isNum(v.kg) && v.kg > 0 && isStr(v.updatedAt);
+}
+
 /** Parse and validate a backup file. Throws an Error with a Hebrew message on failure. */
 export function parseBackup(text: string): Backup {
   let raw: unknown;
@@ -96,6 +101,8 @@ export function parseBackup(text: string): Backup {
   if (!isNum(raw.version) || raw.version > VERSION) throw new Error('גרסת הגיבוי אינה נתמכת.');
   if (!Array.isArray(raw.library) || !raw.library.every(checkLibraryItem)) throw new Error('המאגר בקובץ פגום.');
   if (!Array.isArray(raw.entries) || !raw.entries.every(checkEntry)) throw new Error('הרישומים בקובץ פגומים.');
+  const weights = raw.weights ?? [];
+  if (!Array.isArray(weights) || !weights.every(checkWeight)) throw new Error('נתוני המשקל בקובץ פגומים.');
   const s = isObj(raw.settings) ? raw.settings : {};
   return {
     app: APP_ID,
@@ -120,6 +127,7 @@ export function parseBackup(text: string): Backup {
       };
     }),
     entries: raw.entries.map(({ mealType, ...e }) => (isMealType(mealType) ? { ...e, mealType } : e)),
+    weights: weights.map(({ date, kg, updatedAt }) => ({ date, kg, updatedAt })),
   };
 }
 
@@ -134,6 +142,13 @@ export function mergeBackup(cur: AppData, b: Backup): AppData {
     if (!existing || (i.updatedAt ?? '') > (existing.updatedAt ?? '')) library.set(i.id, i);
   }
 
+  // One weight per day: the newer one wins, like library items.
+  const weights = new Map(cur.weights.map((w) => [w.date, w]));
+  for (const w of b.weights) {
+    const existing = weights.get(w.date);
+    if (!existing || w.updatedAt > existing.updatedAt) weights.set(w.date, w);
+  }
+
   return {
     ...cur,
     settings: {
@@ -143,6 +158,7 @@ export function mergeBackup(cur: AppData, b: Backup): AppData {
     },
     entries: [...entries.values()],
     library: [...library.values()],
+    weights: [...weights.values()],
   };
 }
 
@@ -159,5 +175,6 @@ export function replaceWithBackup(cur: AppData, b: Backup): AppData {
     },
     entries: b.entries,
     library: b.library,
+    weights: b.weights,
   };
 }

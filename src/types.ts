@@ -69,6 +69,13 @@ export type Entry = {
   editedByUser?: boolean; // the user deleted an item by hand (edited items are marked on the item itself)
 };
 
+/** The body weight the user logged on a day; at most one per day. */
+export type WeightEntry = {
+  date: string; // "YYYY-MM-DD"
+  kg: number;
+  updatedAt: string; // ISO; the newer one wins when merging a backup
+};
+
 /** Relay progress of a queued request. */
 export type RelayProgress = {
   accepted: boolean; // the relay holds the job and retries it on its own

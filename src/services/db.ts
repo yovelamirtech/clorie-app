@@ -1,5 +1,5 @@
 import { createStore, get, set, setMany, clear } from 'idb-keyval';
-import type { AiJobs, Entry, LibraryItem, QueueItem, Settings } from '../types';
+import type { AiJobs, Entry, LibraryItem, QueueItem, Settings, WeightEntry } from '../types';
 import { seedLibrary } from '../store/seed';
 import { PROVIDER } from '../ai';
 
@@ -20,6 +20,7 @@ export type AppData = {
   settings: Settings;
   entries: Entry[];
   library: LibraryItem[];
+  weights: WeightEntry[];
   ui: UiPrefs;
   queue: QueueItem[];
   jobs: AiJobs;
@@ -28,10 +29,11 @@ export type AppData = {
 const store = createStore('calories-diary', 'kv');
 
 export async function loadAll(): Promise<AppData> {
-  const [settings, entries, library, ui, queue, jobs] = await Promise.all([
+  const [settings, entries, library, weights, ui, queue, jobs] = await Promise.all([
     get<Settings>('settings', store),
     get<Entry[]>('entries', store),
     get<LibraryItem[]>('library', store),
+    get<WeightEntry[]>('weights', store),
     get<UiPrefs>('ui', store),
     get<QueueItem[]>('queue', store),
     get<AiJobs>('jobs', store),
@@ -40,6 +42,7 @@ export async function loadAll(): Promise<AppData> {
     settings: { ...defaultSettings(), ...settings },
     entries: entries ?? [],
     library: library ?? seedLibrary(),
+    weights: weights ?? [],
     ui: ui ?? {},
     queue: queue ?? [],
     jobs: jobs ?? {},
@@ -59,6 +62,7 @@ export async function loadAll(): Promise<AppData> {
 export const saveSettings = (s: Settings) => set('settings', s, store);
 export const saveEntries = (e: Entry[]) => set('entries', e, store);
 export const saveLibrary = (l: LibraryItem[]) => set('library', l, store);
+export const saveWeights = (w: WeightEntry[]) => set('weights', w, store);
 export const saveUi = (u: UiPrefs) => set('ui', u, store);
 export const saveQueue = (q: QueueItem[]) => set('queue', q, store);
 export const saveJobs = (j: AiJobs) => set('jobs', j, store);
@@ -69,6 +73,7 @@ export async function saveAll(d: AppData) {
       ['settings', d.settings],
       ['entries', d.entries],
       ['library', d.library],
+      ['weights', d.weights],
       ['ui', d.ui],
       ['queue', d.queue],
       ['jobs', d.jobs],

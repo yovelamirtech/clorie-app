@@ -5,9 +5,13 @@ import { ConfirmDialog, Dialog } from './Dialog';
 
 type ImportStep = { backup: Backup; confirmReplace: boolean } | null;
 
+/** "3 רישומים, 2 פריטי מאגר" and, when there are any, the logged weights. */
+const counts = (d: Pick<Backup, 'entries' | 'library' | 'weights'>) =>
+  `${d.entries.length} רישומים, ${d.library.length} פריטי מאגר${d.weights.length ? `, ${d.weights.length} שקילות` : ''}`;
+
 export function BackupSection() {
-  const { settings, entries, library, ui, queue, jobs, actions } = useStore();
-  const data = { settings, entries, library, ui, queue, jobs };
+  const { settings, entries, library, weights, ui, queue, jobs, actions } = useStore();
+  const data = { settings, entries, library, weights, ui, queue, jobs };
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -18,7 +22,7 @@ export function BackupSection() {
     setStatus(null);
     try {
       const r = await exportBackup(data);
-      if (r !== 'cancelled') setStatus({ ok: true, msg: `הגיבוי נוצר: ${entries.length} רישומים, ${library.length} פריטי מאגר.` });
+      if (r !== 'cancelled') setStatus({ ok: true, msg: `הגיבוי נוצר: ${counts(data)}.` });
     } catch (e) {
       setStatus({ ok: false, msg: `הייצוא נכשל: ${String(e)}` });
     }
@@ -43,7 +47,7 @@ export function BackupSection() {
     setImportStep(null);
     try {
       await actions.replaceAll(next);
-      setStatus({ ok: true, msg: `השחזור הושלם: ${next.entries.length} רישומים, ${next.library.length} פריטי מאגר.` });
+      setStatus({ ok: true, msg: `השחזור הושלם: ${counts(next)}.` });
     } catch (e) {
       setStatus({ ok: false, msg: `השחזור נכשל: ${String(e)}` });
     }

@@ -12,6 +12,7 @@ import {
   saveQueue,
   saveSettings,
   saveUi,
+  saveWeights,
   wipeAll,
 } from '../services/db';
 import { seedLibrary } from './seed';
@@ -25,6 +26,8 @@ type Actions = {
   deleteLibraryItem: (id: string) => void;
   /** Applied synchronously to the latest library, for automatic updates of many items at once. */
   updateLibrary: (fn: (l: LibraryItem[]) => LibraryItem[]) => void;
+  /** Sets the weight logged on a day, or removes it when `kg` is null. */
+  setWeight: (date: string, kg: number | null) => void;
   updateUi: (patch: Partial<UiPrefs>) => void;
   /** Applied synchronously to the latest queue, so `fn` can also report what it found. */
   updateQueue: (fn: (q: QueueItem[]) => QueueItem[]) => void;
@@ -97,6 +100,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         commit({ ...cur(), library });
         saveLibrary(library).catch(logErr);
       },
+      setWeight(date, kg) {
+        const rest = cur().weights.filter((w) => w.date !== date);
+        const weights = kg === null ? rest : [...rest, { date, kg, updatedAt: new Date().toISOString() }];
+        commit({ ...cur(), weights });
+        saveWeights(weights).catch(logErr);
+      },
       updateUi(patch) {
         const ui = { ...cur().ui, ...patch };
         commit({ ...cur(), ui });
@@ -118,7 +127,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       async resetAll() {
         await wipeAll();
-        const fresh: AppData = { settings: defaultSettings(), entries: [], library: seedLibrary(), ui: {}, queue: [], jobs: {} };
+        const fresh: AppData = { settings: defaultSettings(), entries: [], library: seedLibrary(), weights: [], ui: {}, queue: [], jobs: {} };
         await saveAll(fresh);
         commit(fresh);
       },
