@@ -26,9 +26,10 @@ function useKeyboardInset() {
     const vv = window.visualViewport;
     if (!vv) return;
     const update = () => {
+      // offsetTop goes negative while iOS bounces the page past its top; that isn't keyboard.
       const covered = Math.max(
         0,
-        window.innerHeight - vv.height - vv.offsetTop,
+        window.innerHeight - vv.height - Math.max(0, vv.offsetTop),
       );
       document.documentElement.style.setProperty("--kb", `${covered}px`);
       document.documentElement.classList.toggle("kb-open", covered > 80);
@@ -89,7 +90,11 @@ function Shell() {
               key={t.id}
               className={`flex-1 border-0 bg-transparent py-[7px] rounded-[9px] text-muted font-medium cursor-pointer ${tab === t.id ? "bg-surface text-text shadow-app" : ""}`}
               aria-current={tab === t.id ? "page" : undefined}
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                // Tapping "היום" again goes back to today from any day.
+                if (t.id === "today" && tab === "today") setDate(today);
+                setTab(t.id);
+              }}
             >
               {t.label}
             </button>

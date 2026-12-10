@@ -97,6 +97,22 @@ describe('App', () => {
     expect(btn('יום הבא').disabled).toBe(true);
   });
 
+  it('tapping the today tab again goes back to today', async () => {
+    await setup();
+    for (let i = 0; i < 5; i++) fireEvent.click(btn('יום קודם'));
+    expect(dayShown()).not.toBe('היום');
+    fireEvent.click(tab('היום'));
+    expect(dayShown()).toBe('היום');
+  });
+
+  it('coming back to the today tab keeps the day shown', async () => {
+    await setup();
+    fireEvent.click(btn('יום קודם'));
+    fireEvent.click(tab('מאגר'));
+    fireEvent.click(tab('היום'));
+    expect(dayShown()).toBe('אתמול');
+  });
+
   describe('when the day changes while the app is open', () => {
     it('follows today', async () => {
       await setup();
@@ -152,6 +168,15 @@ describe('App', () => {
       expect(document.documentElement.classList.contains('kb-open')).toBe(true);
       cleanup();
       expect(listeners.size).toBe(0);
+    });
+
+    it('doesn\'t lift the composer while the page bounces past its top', async () => {
+      const { vv, listeners } = viewport(window.innerHeight);
+      await setup();
+      vv.offsetTop = -250;
+      act(() => listeners.get('scroll')!());
+      expect(document.documentElement.style.getPropertyValue('--kb')).toBe('0px');
+      expect(document.documentElement.classList.contains('kb-open')).toBe(false);
     });
   });
 
