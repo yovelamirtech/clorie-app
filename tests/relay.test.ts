@@ -163,3 +163,48 @@ describe('relay failures', () => {
     expect(relayFailure(new Error('boom'))?.kind).toBe('invalid');
   });
 });
+
+describe('security', () => {
+  it.each([
+    ['credentials', 'https://user:pass@relay.x.workers.dev', 'https://relay.x.workers.dev'],
+    ['a path, query and fragment', 'https://relay.x.workers.dev/a/b?token=x#y', 'https://relay.x.workers.dev'],
+    ['another host hidden behind "@"', 'https://relay.x.workers.dev@evil.example/', 'https://evil.example'],
+  ])('cleanRelayUrl keeps only the origin of an address with %s', (_, input, out) => {
+    expect(cleanRelayUrl(input)).toBe(out);
+  });
+
+  it('a job id can\'t leave /jobs/ or add a query', async () => {
+    const calls = stubFetch(json(null, 404));
+    await getJob(relay, '../../admin?all=1#x');
+    expect(calls[0].url).toBe('https://relay.example.workers.dev/jobs/..%2F..%2Fadmin%3Fall%3D1%23x');
+    expect(new URL(calls[0].url)).toMatchObject({ pathname: '/jobs/..%2F..%2Fadmin%3Fall%3D1%23x', search: '', hash: '' });
+  });
+
+  it('sends the password only in the authorization header, never in the URL or the job', async () => {
+    const calls = stubFetch(json({ state: 'queued', attempts: 0, nextAttemptAt: 1 }), json(null, 404), new Response(null, { status: 204 }));
+    const secret = { url: 'https://relay.example.workers.dev', token: 'relay-secret-0123456789' };
+    await putJob(secret, 'job-1', req);
+    await getJob(secret, 'job-1');
+    deleteJob(secret, 'job-1');
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    for (const c of calls) {
+      expect(c.url).not.toContain(secret.token);
+      expect(c.body ?? '').not.toContain(secret.token);
+      expect(c.headers.authorization).toBe(`Bearer ${secret.token}`);
+      expect(new URL(c.url).origin).toBe(secret.url);
+    }
+  });
+
+  it('a wrong password is an auth failure, not a retry', async () => {
+    stubFetch(json({ error: 'unauthorized' }, 401));
+    const e = await putJob(relay, 'job-1', req).catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: 'auth' });
+    expect(relayFailure(e)).toMatchObject({ kind: 'auth' });
+  });
+
+  it('an answer that isn\'t a job status is refused, not trusted', async () => {
+    stubFetch(json({ state: 'hacked', body: 'x' }), json('<html>login</html>'));
+    await expect(getJob(relay, 'job-1')).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(getJob(relay, 'job-1')).rejects.toMatchObject({ kind: 'rejected' });
+  });
+});

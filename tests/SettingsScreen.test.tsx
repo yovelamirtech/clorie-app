@@ -232,4 +232,32 @@ describe('SettingsScreen', () => {
       await waitFor(() => expect(screen.queryByText(/השרת זמין/)).toBeNull());
     });
   });
+
+  describe('security', () => {
+    it('the key and password fields are hidden and not saved by the browser', async () => {
+      await setup({ apiKey: '', relayToken: '' });
+      for (const input of [field(KEY), field(TOKEN)]) {
+        expect(input.type).toBe('password');
+        expect(input.autocomplete).toBe('off');
+        expect(input.getAttribute('spellcheck')).toBe('false');
+      }
+    });
+
+    it('never shows a saved key or password in full', async () => {
+      const { container } = await setup({ apiKey: 'AIzaVERYSECRETKEY9876', relayToken: 'relay-SECRET-PASSWORD-5432' });
+      const html = container.innerHTML;
+      for (const secret of ['VERYSECRET', 'SECRET-PASSWORD']) expect(html).not.toContain(secret);
+      expect(container.querySelector('input[type="password"]')).toBeNull();
+    });
+
+    it('opens the link for getting a key without giving that page access to the app', async () => {
+      const { container } = await setup();
+      const links = container.querySelectorAll('a[target="_blank"]');
+      expect(links.length).toBeGreaterThan(0);
+      for (const a of links) {
+        expect(a.getAttribute('rel')).toMatch(/noreferrer|noopener/);
+        expect(a.getAttribute('href')).toMatch(/^https:\/\//);
+      }
+    });
+  });
 });

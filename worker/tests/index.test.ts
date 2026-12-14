@@ -318,3 +318,195 @@ describe('known bugs', () => {
     expect(jobs.get(ID)!.storage.alarm).toBeNull();
   });
 });
+
+describe('security', () => {
+  /** Stub fetch to fail the test on any upstream call; returns the mock. */
+  const noUpstream = () => {
+    const fetch = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+
+  describe('not an open proxy', () => {
+    it.each([
+      ['credentials in front of an evil host', `https://${HOST}@evil.example/x`, 'host not allowed: evil.example'],
+      ['the allowed host as a subdomain of an evil one', `https://${HOST}.evil.example/x`, `host not allowed: ${HOST}.evil.example`],
+      ['the allowed host in the query', `https://evil.example/x?u=${HOST}`, 'host not allowed: evil.example'],
+      ['the allowed host in the fragment', `https://evil.example/x#${HOST}`, 'host not allowed: evil.example'],
+      ['the allowed host on another port', `https://${HOST}:8443/x`, `host not allowed: ${HOST}:8443`],
+      ['a cloud metadata address', 'https://169.254.169.254/latest/meta-data', 'host not allowed: 169.254.169.254'],
+      ['plain http to localhost that is not allowed', 'http://localhost:8080/x', 'host not allowed: localhost:8080'],
+      ['plain http to 127.0.0.1 that is not allowed', 'http://127.0.0.1/x', 'host not allowed: 127.0.0.1'],
+      ['plain http to a non-local host', 'http://evil.example/x', 'url must be https'],
+      ['a file URL', 'file:///etc/passwd', 'url must be https'],
+      ['a data URL', 'data:text/plain,hi', 'url must be https'],
+      ['a javascript URL', 'javascript:alert(1)', 'url must be https'],
+    ])('refuses %s, without calling anything', async (_, url, error) => {
+      const fetch = noUpstream();
+      const { env, jobs } = makeEnv();
+      const res = await put(env, [{ ...upstream('m'), url }]);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(jobs.get(ID)?.storage.data.size ?? 0).toBe(0);
+    });
+
+    it('refuses a whole chain when any one of its requests is not allowed', async () => {
+      const fetch = noUpstream();
+      const { env } = makeEnv();
+      const res = await put(env, [upstream('main'), { ...upstream('m'), url: 'https://evil.example/x' }]);
+      expect(res.status).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('only POSTs, with only the headers of the job: the relay password is not passed on', async () => {
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('ok', { status: 200 }));
+      vi.stubGlobal('fetch', fetch);
+      await put(makeEnv().env, [upstream('main')]);
+      const init = fetch.mock.calls[0][1]!;
+      expect(init.method).toBe('POST');
+      expect(init.headers).toEqual({ 'x-goog-api-key': 'secret-key' });
+      expect(JSON.stringify(init)).not.toContain(TOKEN);
+    });
+  });
+
+  describe('auth', () => {
+    it.each([
+      ['the token without "Bearer"', TOKEN],
+      ['a lowercase scheme', `bearer ${TOKEN}`],
+      ['Basic auth', `Basic ${TOKEN}`],
+      ['an extra space', `Bearer  ${TOKEN}`],
+      ['the token with a character missing', `Bearer ${TOKEN.slice(0, -1)}`],
+      ['the token with a character added', `Bearer ${TOKEN}x`],
+      ['the token in another case', `Bearer ${TOKEN.toUpperCase()}`],
+    ])('refuses %s', async (_, authorization) => {
+      const req = new Request('https://relay.example.workers.dev/', { headers: { authorization } });
+      const res = await (worker.fetch as unknown as (req: Request, env: TestEnv) => Promise<Response>)(req, makeEnv().env);
+      expect(res.status).toBe(401);
+    });
+
+    it.each(['PUT', 'GET', 'DELETE'])('%s on a job without the token does nothing', async (method) => {
+      const fetch = noUpstream();
+      const { env, jobs } = makeEnv();
+      const res = await call(env, method, `/jobs/${ID}`, { token: null, body: method === 'PUT' ? { requests: [upstream('main')] } : undefined });
+      expect(res.status).toBe(401);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(jobs.size).toBe(0);
+    });
+
+    it('a job can\'t be read or deleted without the token', async () => {
+      stubUpstream({ status: 200, body: 'private answer' });
+      const { env, jobs } = makeEnv();
+      await put(env, [upstream('main')]);
+
+      const read = await call(env, 'GET', `/jobs/${ID}`, { token: 'nope-nope-nope-nope-nope-nope-nope-nope' });
+      expect(read.status).toBe(401);
+      expect(await read.text()).not.toContain('private answer');
+      expect((await call(env, 'DELETE', `/jobs/${ID}`, { token: null })).status).toBe(401);
+      expect(jobs.get(ID)!.storage.data.has('job')).toBe(true);
+    });
+
+    it('a refusal doesn\'t echo the token it was sent', async () => {
+      const res = await call(makeEnv().env, 'GET', '/', { token: 'guess-guess-guess-guess-guess-guess' });
+      expect(await res.text()).not.toContain('guess');
+    });
+  });
+
+  describe('keeping the API key in', () => {
+    it('the status of a waiting job doesn\'t include its requests', async () => {
+      stubUpstream({ status: 429, body: 'slow down' });
+      const { env } = makeEnv();
+      const res = await put(env, [upstream('main')]);
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ state: 'queued' });
+      expect(text).not.toContain('secret-key');
+      expect(text).not.toContain(HOST);
+      expect(await (await call(env, 'GET', `/jobs/${ID}`)).text()).not.toContain('secret-key');
+    });
+
+    it('a rejected job\'s error doesn\'t echo the key', async () => {
+      const res = await put(makeEnv().env, [{ ...upstream('m'), url: 'https://evil.example/x' }]);
+      expect(await res.text()).not.toContain('secret-key');
+    });
+
+    it('a job that gave up forgets its requests too', async () => {
+      stubUpstream({ status: 429 });
+      const { env, jobs } = makeEnv();
+      await put(env, [upstream('main')]);
+      vi.setSystemTime(NOW + 25 * 3600_000);
+      stubUpstream({ status: 429 });
+      await jobs.get(ID)!.job.alarm();
+      expect(await (await call(env, 'GET', `/jobs/${ID}`)).json()).toMatchObject({ state: 'done', status: 429 });
+      expect(JSON.stringify([...jobs.get(ID)!.storage.data.values()])).not.toContain('secret-key');
+    });
+
+    it('a deleted job keeps nothing', async () => {
+      stubUpstream({ status: 429 });
+      const { env, jobs } = makeEnv();
+      await put(env, [upstream('main')]);
+      await call(env, 'DELETE', `/jobs/${ID}`);
+      expect(jobs.get(ID)!.storage.data.size).toBe(0);
+      expect(jobs.get(ID)!.storage.alarm).toBeNull();
+    });
+  });
+
+  describe('CORS', () => {
+    it.each([
+      'https://app.example.evil.example',
+      'https://evil.example',
+      'http://app.example',
+      'https://app.example:8443',
+      'null',
+    ])('gives %s no access, even to a preflight', async (origin) => {
+      const { env } = makeEnv();
+      expect((await call(env, 'OPTIONS', `/jobs/${ID}`, { token: null, origin })).headers.get('access-control-allow-origin')).toBeNull();
+      expect((await call(env, 'GET', '/', { origin })).headers.get('access-control-allow-origin')).toBeNull();
+    });
+
+    it('never allows credentials, and allows only the methods it serves', async () => {
+      const res = await call(makeEnv().env, 'OPTIONS', `/jobs/${ID}`, { token: null, origin: 'https://app.example' });
+      expect(res.headers.get('access-control-allow-credentials')).toBeNull();
+      expect(res.headers.get('access-control-allow-methods')).toBe('GET, PUT, DELETE, OPTIONS');
+      expect(res.headers.get('vary')).toBe('origin');
+    });
+
+    it('a preflight does nothing else', async () => {
+      const fetch = noUpstream();
+      const { env, jobs } = makeEnv();
+      await call(env, 'OPTIONS', `/jobs/${ID}`, { token: null });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(jobs.size).toBe(0);
+    });
+  });
+
+  describe('job ids', () => {
+    it.each([
+      `/jobs/${ID}/extra`,
+      `/jobs/${ID}%2F..%2F..`,
+      `/jobs/..%2F${ID}`,
+      `/jobs/${ID}%00`,
+      `/jobs/${ID}%3Fid=other`,
+      `/jobs/${encodeURIComponent('<script>')}0123456789abcdef`,
+    ])('404 for %s', async (path) => {
+      const { env, jobs } = makeEnv();
+      expect((await call(env, 'GET', path)).status).toBe(404);
+      expect(jobs.size).toBe(0);
+    });
+
+    it('jobs are kept apart by id', async () => {
+      stubUpstream({ status: 200, body: 'mine' });
+      const { env } = makeEnv();
+      await put(env, [upstream('main')]);
+      expect((await call(env, 'GET', '/jobs/fedcba9876543210-job')).status).toBe(404);
+    });
+  });
+
+  describe('known bugs', () => {
+    // The limit counts UTF-16 characters, not bytes: Hebrew text takes about twice the room it's allowed.
+    it.fails('BUG: the 256 KB limit is in bytes, also for non-Latin text', async () => {
+      stubUpstream({ status: 200 });
+      const big = { requests: [{ ...upstream('m'), body: 'א'.repeat(200 * 1024) }] };
+      expect((await call(makeEnv().env, 'PUT', `/jobs/${ID}`, { body: big })).status).toBe(413);
+    });
+  });
+});

@@ -181,4 +181,15 @@ describe('LibraryScreen', () => {
       expect(retry).toHaveBeenCalledOnce();
     });
   });
+
+  describe('security', () => {
+    const XSS = '<img src=x onerror="globalThis.__xss = 1"><script>globalThis.__xss = 1</script>';
+
+    it('shows markup in a library item as text, never as HTML', async () => {
+      const { container } = await setup([libItem('x', { name: XSS, unit: XSS, note: XSS, aliases: [XSS] })]);
+      expect(container.querySelector('img, script')).toBeNull();
+      expect(container.textContent).toContain(XSS);
+      expect((globalThis as Record<string, unknown>).__xss).toBeUndefined();
+    });
+  });
 });
