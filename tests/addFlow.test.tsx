@@ -15,6 +15,7 @@ vi.mock('idb-keyval', () => ({
 }));
 
 const { useAddFlow } = await import('../src/hooks/addFlow');
+const { MAX_CORRECTIONS, MAX_CORRECTION_LENGTH } = await import('../src/ai');
 const { StoreProvider, useStore } = await import('../src/store/store');
 const { todayKey, addDays } = await import('../src/utils/dates');
 
@@ -675,7 +676,7 @@ describe('useAddFlow, correcting an entry', () => {
     expect(text).toContain('<food_description>\nסלט עם 3 כפות טחינה\n</food_description>');
     expect(text).toContain('A: כן');
     expect(text).toContain('"name":"טחינה","quantity":"3 כפות","calories":270,"protein":7.5,"assumption":"כף ≈ 90"');
-    expect(text).toContain('<corrections>\n- בעצם זה היה יותר מ-3 כפות\n</corrections>');
+    expect(text).toContain('<corrections>\n["בעצם זה היה יותר מ-3 כפות"]\n</corrections>');
 
     const { entries, queue } = hook.result.current.store;
     expect(entries).toHaveLength(1);
@@ -706,11 +707,11 @@ describe('useAddFlow, correcting an entry', () => {
     const hook = await setupWith([entry({ corrections: ['בלי עגבניות'] })]);
     act(() => void hook.result.current.flow.correct('a', 'יותר טחינה'));
     await waitFor(() => expect(hook.result.current.store.entries[0].corrections).toEqual(['בלי עגבניות', 'יותר טחינה']));
-    expect(userText(calls[0])).toContain('- בלי עגבניות\n- יותר טחינה');
+    expect(userText(calls[0])).toContain('["בלי עגבניות","יותר טחינה"]');
 
     act(() => void hook.result.current.flow.recalc(todayKey()));
     await waitFor(() => expect(calls).toHaveLength(2));
-    expect(userText(calls[1])).toContain('<corrections>\n- בלי עגבניות\n- יותר טחינה\n</corrections>');
+    expect(userText(calls[1])).toContain('<corrections>\n["בלי עגבניות","יותר טחינה"]\n</corrections>');
     expect(userText(calls[1])).not.toContain('previous_estimate');
     await waitFor(() => expect(hook.result.current.store.queue).toEqual([]));
     expect(hook.result.current.store.entries[0].corrections).toEqual(['בלי עגבניות', 'יותר טחינה']);
@@ -731,6 +732,19 @@ describe('useAddFlow, correcting an entry', () => {
     expect(again).toBe(false);
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(hook.result.current.store.queue).toHaveLength(1);
+  });
+
+  it('cuts a long note, and keeps only the latest corrections', async () => {
+    const calls = stubNetwork(() => gemini(okResult()));
+    const earlier = Array.from({ length: MAX_CORRECTIONS }, (_, i) => `תיקון ${i}`);
+    const hook = await setupWith([entry({ corrections: earlier })]);
+    act(() => void hook.result.current.flow.correct('a', 'א'.repeat(MAX_CORRECTION_LENGTH + 50)));
+    await waitFor(() => expect(hook.result.current.store.queue).toEqual([]));
+    const notes = hook.result.current.store.entries[0].corrections ?? [];
+    expect(notes).toHaveLength(MAX_CORRECTIONS);
+    expect(notes[0]).toBe('תיקון 1');
+    expect(notes.at(-1)).toBe('א'.repeat(MAX_CORRECTION_LENGTH));
+    expect(userText(calls[0])).not.toContain('תיקון 0');
   });
 
   it('goes through the relay with the correction in the request', async () => {
