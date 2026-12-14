@@ -450,6 +450,12 @@ describe('EntryCard', () => {
       expect(btn(/מחיקת הרישום/)).toBeTruthy();
     });
 
+    it('limits how long a note can be', async () => {
+      await setup(entry('e'), [], { onCorrect: vi.fn() });
+      fireEvent.click(btn(/תיקון החישוב/));
+      expect((screen.getByLabelText('מה לא מדויק?') as HTMLTextAreaElement).maxLength).toBe(500);
+    });
+
     it('cancelling sends nothing', async () => {
       const onCorrect = vi.fn();
       await setup(entry('e'), [], { onCorrect });

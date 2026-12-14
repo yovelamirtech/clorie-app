@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { MAX_CORRECTION_LENGTH } from '../ai';
 import type { Entry, EntryItem, LibraryItem } from '../types';
 import { useStore } from '../store/store';
 import { atTime, clockTime, timeLabel, toDateKey, todayKey } from '../utils/dates';
@@ -166,6 +167,7 @@ function CorrectionForm({ onSubmit, onCancel }: { onSubmit: (note: string) => vo
         <textarea
           className="input font-normal"
           rows={2}
+          maxLength={MAX_CORRECTION_LENGTH}
           autoFocus
           placeholder="למשל: בעצם זה היה יותר מ-3 כפות"
           value={note}

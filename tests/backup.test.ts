@@ -112,6 +112,21 @@ describe('parseBackup', () => {
     expect(b.entries[0]).not.toHaveProperty('mealType');
   });
 
+  it("keeps an entry's corrections as text only, cut to what the form allows", () => {
+    const b = parseBackup(
+      file({
+        entries: [
+          entry('a', { corrections: ['יותר', 3, { x: 1 }, '  ', 'ב'.repeat(600)] as never }),
+          entry('b', { corrections: 'יותר' as never }),
+          entry('c', { corrections: Array.from({ length: 12 }, (_, i) => `ת${i}`) }),
+        ],
+      }),
+    );
+    expect(b.entries[0].corrections).toEqual(['יותר', 'ב'.repeat(500)]);
+    expect(b.entries[1]).not.toHaveProperty('corrections');
+    expect(b.entries[2].corrections).toEqual(Array.from({ length: 10 }, (_, i) => `ת${i + 2}`));
+  });
+
   it('keeps valid variants and drops broken ones', () => {
     const good = { id: 'v1', label: 'קטן', caloriesPerUnit: 150, proteinPerUnit: 4, unverified: true };
     const b = parseBackup(

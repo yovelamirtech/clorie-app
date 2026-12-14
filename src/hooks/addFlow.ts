@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AiError,
   FALL_BACK_ON,
+  MAX_CORRECTIONS,
+  MAX_CORRECTION_LENGTH,
   analyzeFood,
   buildAnalyzeRequestChain,
   nextModelInChain,
@@ -323,7 +325,7 @@ export function useAddFlow() {
     (date: string): number => {
       const busy = busyIds();
       const targets = latest.current.entries.filter((e) => e.date === date && canRecalc(e) && !busy.has(e.id));
-      for (const e of targets) resend(e, e.corrections?.length ? { notes: e.corrections } : undefined);
+      for (const e of targets) resend(e, e.corrections?.length ? { notes: e.corrections.slice(-MAX_CORRECTIONS) } : undefined);
       return targets.length;
     },
     [resend],
@@ -336,7 +338,7 @@ export function useAddFlow() {
   const correct = useCallback(
     (entryId: string, note: string): boolean => {
       const e = latest.current.entries.find((x) => x.id === entryId);
-      const text = note.trim();
+      const text = note.trim().slice(0, MAX_CORRECTION_LENGTH);
       if (!e || !text || !canCorrect(e) || busyIds().has(e.id)) return false;
       const previous = {
         title: e.title,
@@ -344,7 +346,7 @@ export function useAddFlow() {
           name, quantity, calories, protein, ...(assumption ? { assumption } : {}),
         })),
       };
-      resend(e, { notes: [...(e.corrections ?? []), text], previous });
+      resend(e, { notes: [...(e.corrections ?? []), text].slice(-MAX_CORRECTIONS), previous });
       return true;
     },
     [resend],

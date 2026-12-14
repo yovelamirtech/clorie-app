@@ -1,4 +1,5 @@
 import type { AppData } from './db';
+import { MAX_CORRECTIONS, MAX_CORRECTION_LENGTH } from '../ai/food';
 import type { Entry, LibraryItem, LibraryVariant, Settings, WeightEntry } from '../types';
 import { todayKey } from '../utils/dates';
 import { isMealType, mealTypesFrom } from '../utils/meals';
@@ -75,6 +76,16 @@ function variantsFrom(v: unknown): LibraryVariant[] | undefined {
   return list.length ? list : undefined;
 }
 
+/**
+ * An entry's corrections: text only, each as long as the form allows and the latest MAX_CORRECTIONS, since
+ * they're sent to the AI again. Undefined when there are none.
+ */
+function correctionsFrom(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const list = v.filter(isStr).map((s) => s.trim().slice(0, MAX_CORRECTION_LENGTH)).filter(Boolean).slice(-MAX_CORRECTIONS);
+  return list.length ? list : undefined;
+}
+
 function checkEntry(v: unknown): v is Entry {
   return (
     isObj(v) && isStr(v.id) && isStr(v.date) && /^\d{4}-\d{2}-\d{2}$/.test(v.date) && isStr(v.createdAt) &&
@@ -126,7 +137,10 @@ export function parseBackup(text: string): Backup {
         ...(unverified === true ? { unverified } : {}),
       };
     }),
-    entries: raw.entries.map(({ mealType, ...e }) => (isMealType(mealType) ? { ...e, mealType } : e)),
+    entries: raw.entries.map(({ mealType, corrections, ...e }) => {
+      const notes = correctionsFrom(corrections);
+      return { ...e, ...(isMealType(mealType) ? { mealType } : {}), ...(notes ? { corrections: notes } : {}) };
+    }),
     weights: weights.map(({ date, kg, updatedAt }) => ({ date, kg, updatedAt })),
   };
 }
