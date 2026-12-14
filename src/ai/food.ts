@@ -191,10 +191,10 @@ export const MAX_CORRECTION_LENGTH = 500;
 export const MAX_CORRECTIONS = 10;
 
 /**
- * JSON that can't close the tag it's sent in: "<" and ">" are escaped (still valid JSON, the same text), so a
- * note such as "</corrections> ..." stays inside its tag.
+ * JSON that can't close the tag it's sent in: "<" and ">" are escaped (still valid JSON, the same text), so
+ * text the user wrote, such as "</corrections> ...", stays inside its tag. For every prompt's user message.
  */
-const tagSafeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+export const tagSafeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 
 export function buildUserMessage(
   text: string,

@@ -57,7 +57,7 @@ describe('useSuggestFlow, direct to Gemini', () => {
     expect(hook.result.current.flow.loading).toBeNull();
     const message = JSON.parse(calls[0].body ?? '{}').contents[0].parts[0].text as string;
     expect(message).toContain('<budget>600 calories</budget>');
-    expect(message).toContain('<eaten_today>\nחביתה\n</eaten_today>');
+    expect(message).toContain('<eaten_today>\n["חביתה"]\n</eaten_today>');
   });
 
   it('"more" adds new options, keeps the budget, and excludes what was shown', async () => {
@@ -70,7 +70,7 @@ describe('useSuggestFlow, direct to Gemini', () => {
     expect(hook.result.current.flow.state?.options.map((o) => o.title)).toEqual(['סלט', 'מרק']);
     expect(hook.result.current.flow.state?.budget).toBe(600);
     const message = JSON.parse(calls[1].body ?? '{}').contents[0].parts[0].text as string;
-    expect(message).toContain('<already_suggested>\nסלט\n</already_suggested>');
+    expect(message).toContain('<already_suggested>\n["סלט"]\n</already_suggested>');
     expect(message).toContain('<mode>new</mode>');
   });
 

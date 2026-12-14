@@ -88,7 +88,7 @@ describe('MealSuggest', () => {
   });
 
   it('adds new suggestions below the first ones, without repeating them', async () => {
-    const calls = stubNetwork((c) => gemini({ options: [option(c.body!.includes('<already_suggested>') ? 'טוסט' : 'חביתה')] }));
+    const calls = stubNetwork((c) => gemini({ options: [option(c.body!.includes('<already_suggested>\\n') ? 'טוסט' : 'חביתה')] }));
     await setup();
     open();
     fireEvent.click(btn('הצעות'));
@@ -96,7 +96,8 @@ describe('MealSuggest', () => {
     fireEvent.click(btn(/הצעות חדשות/));
     await screen.findByText('טוסט');
     expect(screen.getByText('חביתה')).toBeTruthy();
-    expect(calls[1].body).toContain('<already_suggested>');
+    // The user message's tag (the prompt names it too, without a line break after it).
+    expect(calls[1].body).toContain('<already_suggested>\\n');
   });
 
   it('shows a failure and can retry', async () => {
