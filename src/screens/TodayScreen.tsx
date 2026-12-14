@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { canRecalc, type AddFlow } from '../hooks/addFlow';
+import { canCorrect, canRecalc, type AddFlow } from '../hooks/addFlow';
 import type { SuggestFlow } from '../hooks/suggestFlow';
 import { useStore } from '../store/store';
 import type { MealType } from '../types';
@@ -99,6 +99,9 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
             expanded={expandedId === e.id}
             highlight={flashId === e.id}
             onToggle={() => setExpandedId(expandedId === e.id ? null : e.id)}
+            onCorrect={
+              canCorrect(e) && !flow.queue.some((q) => q.recalcOf === e.id) ? (note) => flow.correct(e.id, note) : undefined
+            }
           />
         ))}
         {flow.queue.map((item) => (

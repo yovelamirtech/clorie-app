@@ -303,6 +303,15 @@ describe('SYSTEM_PROMPT: unit mismatch with a library item', () => {
   });
 });
 
+describe('SYSTEM_PROMPT: corrections', () => {
+  it('treats a correction as a fact that overrides the previous estimate, and changes only what it covers', () => {
+    expect(SYSTEM_PROMPT).toContain('A correction is a fact from the user');
+    expect(SYSTEM_PROMPT).toContain('A vague correction');
+    expect(SYSTEM_PROMPT).toContain("Keep what they don't change as in the previous estimate");
+    expect(SYSTEM_PROMPT).toContain("Don't ask about what a correction settles.");
+  });
+});
+
 describe('buildUserMessage', () => {
   it('includes the library, the meal time and the text', () => {
     const msg = buildUserMessage('2 ביצים', lib, { time: '08:15', meal: 'breakfast' });
@@ -351,6 +360,26 @@ describe('buildUserMessage', () => {
     const msg = buildUserMessage('פסטה', [], null, [{ question: 'יבש או מבושל?', answer: 'מבושל' }]);
     expect(msg).toContain('Q: יבש או מבושל?\nA: מבושל');
     expect(msg).toContain('Do not ask again');
+  });
+
+  it('sends the previous estimate and the corrections, oldest first', () => {
+    const previous = { title: 'סלט', items: [{ name: 'טחינה', quantity: '3 כפות', calories: 270, protein: 7.5 }] };
+    const msg = buildUserMessage('סלט עם טחינה', [], null, undefined, { notes: ['בלי עגבניות', 'בעצם יותר מ-3 כפות'], previous });
+    expect(msg).toContain(`<previous_estimate>\n${JSON.stringify(previous)}\n</previous_estimate>`);
+    expect(msg).toContain('<corrections>\n- בלי עגבניות\n- בעצם יותר מ-3 כפות\n</corrections>');
+    expect(msg.indexOf('<food_description>')).toBeLessThan(msg.indexOf('<previous_estimate>'));
+  });
+
+  it('sends corrections without a previous estimate on a recalculation', () => {
+    const msg = buildUserMessage('x', [], null, undefined, { notes: ['היה גדול'] });
+    expect(msg).toContain('<corrections>\n- היה גדול\n</corrections>');
+    expect(msg).not.toContain('previous_estimate');
+  });
+
+  it('sends neither without corrections', () => {
+    const msg = buildUserMessage('x', [], null);
+    expect(msg).not.toContain('corrections');
+    expect(msg).not.toContain('previous_estimate');
   });
 });
 

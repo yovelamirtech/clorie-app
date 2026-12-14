@@ -279,6 +279,38 @@ describe('TodayScreen', () => {
     });
   });
 
+  describe('correcting an entry', () => {
+    it('sends the correction, shows it on the card meanwhile, and replaces the entry', async () => {
+      let answer = false;
+      const calls = stubNetwork(() => gemini(answer ? okResult : { status: 'needs_clarification', questions: [{ id: 'q1', question: 'בשמן?', options: ['כן', 'לא'] }] }));
+      const { store } = await setup({ entries: [entry('a', { title: 'ישן' })] });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      fireEvent.click(btn(/תיקון החישוב/));
+      fireEvent.change(screen.getByLabelText('מה לא מדויק?'), { target: { value: 'בעצם זה היה יותר' } });
+      fireEvent.click(within(screen.getByLabelText('מה לא מדויק?').closest('form')!).getByRole('button', { name: 'שליחה' }));
+
+      await vi.waitFor(() => expect(screen.getByText('בשמן?')).toBeTruthy());
+      expect(screen.getByText('תיקון: בעצם זה היה יותר')).toBeTruthy();
+      // Not twice while it's on its way.
+      expect(screen.queryByRole('button', { name: /תיקון החישוב/ })).toBeNull();
+
+      answer = true;
+      fireEvent.click(btn('לא'));
+      fireEvent.click(btn('חישוב'));
+      await vi.waitFor(() => expect(store().entries[0].title).toBe('חביתה'));
+      expect(store().entries).toHaveLength(1);
+      expect(store().entries[0].corrections).toEqual(['בעצם זה היה יותר']);
+      expect(calls).toHaveLength(2);
+      expect(btn(/תיקון החישוב/)).toBeTruthy();
+    });
+
+    it('isn\'t offered for an entry without text', async () => {
+      await setup({ entries: [entry('a', { originalText: '' })] });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      expect(screen.queryByRole('button', { name: /תיקון החישוב/ })).toBeNull();
+    });
+  });
+
   describe('recalculating the day', () => {
     it('offers it only for entries the AI worked out and nobody changed', async () => {
       await setup({ entries: [entry('pick', { computedLocally: true }), entry('edited', { editedByUser: true })] });

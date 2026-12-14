@@ -1,4 +1,4 @@
-import type { AiErrorKind, MealOption, Question } from './ai';
+import type { AiErrorKind, Correction, MealOption, Question } from './ai';
 
 export type Settings = {
   dailyTarget: number | null; // null = not set yet
@@ -62,6 +62,7 @@ export type Entry = {
   title: string;
   items: EntryItem[];
   clarifications?: Clarification[];
+  corrections?: string[]; // what the user said about the AI's earlier estimates, oldest first; sent again on a recalculation
   mealType?: MealType; // not shown in the diary; feeds the library's meal types
   computedLocally?: boolean; // worked out from the library alone, without the AI (quick picks, and older entries)
   eatenAt?: string; // ISO; a time the user gave. Unset = createdAt
@@ -96,6 +97,7 @@ export type QueueItem = {
   mealType?: MealType; // the meal the user marked
   planned?: boolean; // sent for tomorrow; the entry is saved as planned
   recalcOf?: string; // id of the entry this recalculates; its result replaces that entry's items
+  correction?: Correction; // the entry's corrections; with `previous` set, this is the user correcting it now
   skipLibrary?: string[]; // unverified library items that entry added: left out of the request, then updated
 } & (
   | {

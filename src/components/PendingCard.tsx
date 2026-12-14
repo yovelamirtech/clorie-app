@@ -141,7 +141,12 @@ type Props = {
 /** Loading / clarification / error card shown inside the entry list, one per queued message. */
 export function PendingCard({ item: p, viewDate, onAnswer, onRetry, onCancel }: Props) {
   const otherDay = p.date !== viewDate ? <div className="text-[0.8rem] text-muted mb-1.5">רישום ל{dayLabel(p.date)}</div> : null;
-  const recalc = p.recalcOf ? <div className="text-[0.8rem] text-muted mb-1.5">חישוב מחדש</div> : null;
+  const note = p.correction?.previous ? p.correction.notes.at(-1) : undefined;
+  const recalc = !p.recalcOf ? null : note ? (
+    <div className="text-[0.8rem] text-muted mb-1.5 whitespace-pre-wrap">תיקון: {note}</div>
+  ) : (
+    <div className="text-[0.8rem] text-muted mb-1.5">חישוב מחדש</div>
+  );
 
   return (
     <div

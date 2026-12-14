@@ -14,6 +14,7 @@ import {
   AiError,
   type AiErrorKind,
   type ApiConfig,
+  type Correction,
   type FoodResult,
   type HttpRequest,
   SYSTEM_PROMPT,
@@ -204,8 +205,9 @@ export function buildAnalyzeRequest(
   library: LibraryItem[],
   hint: MealHint,
   answers?: Clarification[],
+  correction?: Correction,
 ): HttpRequest {
-  return generateRequest(cfg, SYSTEM_PROMPT, buildUserMessage(text, library, hint, answers), RESPONSE_SCHEMA);
+  return generateRequest(cfg, SYSTEM_PROMPT, buildUserMessage(text, library, hint, answers, correction), RESPONSE_SCHEMA);
 }
 
 /** The JSON object a generateContent answer carries. Throws AiError. status 0 = no answer (network). */
@@ -258,8 +260,9 @@ export function buildAnalyzeRequestChain(
   library: LibraryItem[],
   hint: MealHint,
   answers?: Clarification[],
+  correction?: Correction,
 ): HttpRequest[] {
-  return requestChain(cfg, (c) => buildAnalyzeRequest(c, text, library, hint, answers));
+  return requestChain(cfg, (c) => buildAnalyzeRequest(c, text, library, hint, answers, correction));
 }
 
 /** `build` for the configured model and, when it's in MODEL_CHAIN, every model after it, in that order. */
@@ -275,8 +278,9 @@ export async function analyzeFood(
   library: LibraryItem[],
   hint: MealHint,
   answers?: Clarification[],
+  correction?: Correction,
 ): Promise<FoodResult> {
-  const res = await send({ method: 'POST', ...buildAnalyzeRequest(cfg, text, library, hint, answers) });
+  const res = await send({ method: 'POST', ...buildAnalyzeRequest(cfg, text, library, hint, answers, correction) });
   return parseAnalyzeResponse(res.status, res.body, library, answers);
 }
 

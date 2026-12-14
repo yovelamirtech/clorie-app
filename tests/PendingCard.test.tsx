@@ -33,6 +33,20 @@ describe('PendingCard', () => {
     expect(screen.getAllByText('חישוב מחדש')).toHaveLength(1);
   });
 
+  it('shows the correction instead, when the user corrected the entry', () => {
+    const previous = { title: 'סלט', items: [] };
+    const { container } = setup({ ...loading(), recalcOf: 'e', correction: { notes: ['בלי עגבניות', 'יותר טחינה'], previous } });
+    expect(container.textContent).toContain('תיקון: יותר טחינה');
+    expect(container.textContent).not.toContain('בלי עגבניות');
+    expect(container.textContent).not.toContain('חישוב מחדש');
+  });
+
+  it('marks a recalculation that sends earlier corrections as a recalculation', () => {
+    const { container } = setup({ ...loading(), recalcOf: 'e', correction: { notes: ['יותר'] } });
+    expect(container.textContent).toContain('חישוב מחדש');
+    expect(container.textContent).not.toContain('תיקון');
+  });
+
   it('doesn\'t name the day being viewed', () => {
     const { container } = setup(loading());
     expect(container.textContent).not.toContain('רישום ל');
