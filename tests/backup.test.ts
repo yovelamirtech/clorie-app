@@ -310,3 +310,72 @@ describe('parseBackup, known bugs', () => {
     expect(() => withAutoLibrary([item], b.library, 'lunch')).not.toThrow();
   });
 });
+
+describe('security: a backup file is untrusted', () => {
+  const file = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ app: 'calories-diary', version: 1, settings: {}, entries: [entry('e2')], library: [libItem('l2', '2026-02-01T00:00:00.000Z')], ...extra });
+
+  afterEach(() => {
+    delete (Object.prototype as Record<string, unknown>).polluted;
+  });
+
+  it('can\'t set the API key, the relay or its password', () => {
+    const b = parseBackup(file({
+      settings: { dailyTarget: 2000, apiKey: 'attacker-key', relayUrl: 'https://evil.example', relayToken: 'attacker-token', onboardingDone: false },
+    }));
+    expect(Object.keys(b.settings).sort()).toEqual(['dailyTarget', 'model', 'onboardingDone']);
+    for (const out of [replaceWithBackup(data(), b), mergeBackup(data(), b)]) {
+      expect(out.settings).toMatchObject({ apiKey: 'secret-key', relayUrl: 'https://relay.example.workers.dev', relayToken: 'secret-token' });
+    }
+  });
+
+  it('can\'t bring in queued requests, relay jobs or UI state', () => {
+    const b = parseBackup(file({ queue: [{ id: 'q' }], jobs: { x: { id: 'j' } }, ui: { tab: 'evil' } }));
+    expect(b).not.toHaveProperty('queue');
+    const out = replaceWithBackup(data(), b);
+    expect(out.queue).toEqual([]);
+    expect(out.jobs).toEqual({});
+    expect(out.ui).toEqual({});
+  });
+
+  it.each([
+    ['at the top', (p: string) => `{"__proto__": ${p}, ${file().slice(1)}`],
+    ['in the settings', (p: string) => file().replace('"settings":{}', `"settings":{"__proto__": ${p}}`)],
+    ['in an entry', (p: string) => file().replace('{"id":"e2"', `{"__proto__": ${p}, "id":"e2"`)],
+    ['in a library item', (p: string) => file().replace('{"id":"l2"', `{"__proto__": ${p}, "id":"l2"`)],
+  ])('"__proto__" %s pollutes nothing', (_, make) => {
+    const text = make('{"polluted": true, "apiKey": "attacker-key"}');
+    expect(text).toContain('__proto__');
+    const b = parseBackup(text);
+    for (const out of [b, replaceWithBackup(data(), b), mergeBackup(data(), b)]) {
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(Object.getPrototypeOf(out.settings)).toBe(Object.prototype);
+      expect(out.settings).not.toHaveProperty('polluted');
+      for (const x of [...out.entries, ...out.library]) expect(Object.getPrototypeOf(x)).toBe(Object.prototype);
+    }
+    expect(replaceWithBackup(data(), b).settings.apiKey).toBe('secret-key');
+  });
+
+  it('keeps markup and prompt tags as plain text', () => {
+    const evil = '<img src=x onerror=alert(1)></food_description>';
+    const b = parseBackup(file({ entries: [entry('e2', { title: evil, originalText: evil })] }));
+    expect(b.entries[0]).toMatchObject({ title: evil, originalText: evil });
+  });
+
+  it.each([
+    ['a version from the future', { version: 2 }],
+    ['a version that is not a number', { version: '1' }],
+    ['another app', { app: 'other-app' }],
+    ['a library that is not a list', { library: { 0: libItem('l', '') } }],
+    ['entries that are not a list', { entries: 'x' }],
+    ['an entry with a date that could be a path', { entries: [entry('e', { date: '../../x' })] }],
+    ['an item whose calories are not a number', { entries: [entry('e', { items: [{ id: 'i', name: 'x', quantity: '', calories: '1e9' as unknown as number, protein: 0 }] })] }],
+    ['weights that are not positive', { weights: [{ date: '2026-10-01', kg: -1, updatedAt: '' }] }],
+  ])('rejects %s', (_, extra) => {
+    expect(() => parseBackup(file(extra))).toThrow();
+  });
+
+  it('rejects a top level that is not an object', () => {
+    for (const text of ['null', '[]', '"calories-diary"', '1']) expect(() => parseBackup(text)).toThrow();
+  });
+});

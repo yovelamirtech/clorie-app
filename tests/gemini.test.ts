@@ -4,6 +4,7 @@ import {
   buildAnalyzeRequest,
   buildAnalyzeRequestChain,
   buildClassifyRequestChain,
+  buildRecommendRequestChain,
   classifyMeals,
   nextModelInChain,
   parseAnalyzeResponse,
@@ -226,5 +227,56 @@ describe('testConnection, odd answers', () => {
   it('passes when the answer lists no models at all', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
     await expect(testConnection({ apiKey: 'k', model: MAIN })).resolves.toBeUndefined();
+  });
+});
+
+describe('security', () => {
+  const KEY = 'AIzaSECRET-key-123';
+  const secure: { apiKey: string; model: string } = { apiKey: KEY, model: MAIN };
+  const recommend = { meal: 'lunch' as const, budget: 500, library: lib, eatenToday: [], mode: 'library' as const, exclude: [] };
+  const allRequests = (c: typeof secure) => [
+    buildAnalyzeRequest(c, 'ביצה', lib, null),
+    ...buildAnalyzeRequestChain(c, 'ביצה', lib, null),
+    ...buildClassifyRequestChain(c, lib),
+    ...buildRecommendRequestChain(c, recommend),
+  ];
+
+  it('sends the key only in its header: never in a URL or a body', () => {
+    for (const req of allRequests(secure)) {
+      expect(req.url).not.toContain(KEY);
+      expect(new URL(req.url).searchParams.has('key')).toBe(false);
+      expect(req.body).not.toContain(KEY);
+      expect(req.headers['x-goog-api-key']).toBe(KEY);
+    }
+  });
+
+  it('the connection test keeps the key out of its URL too', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ models: [{ name: `models/${MAIN}` }] })));
+    vi.stubGlobal('fetch', fetch);
+    await testConnection(secure);
+    vi.unstubAllGlobals();
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).not.toContain(KEY);
+    expect(new URL(url).host).toBe('generativelanguage.googleapis.com');
+    expect(init?.headers).toEqual({ 'x-goog-api-key': KEY });
+  });
+
+  it.each([
+    '../../../evil',
+    'x/../../v1/files',
+    '@evil.example',
+    'x?key=leak#',
+    '//evil.example/x',
+    'x%2F..%2F..',
+    'gemini\\..\\..\\evil',
+  ])('a model name like "%s" can\'t send the request anywhere else', (model) => {
+    for (const req of allRequests({ ...secure, model })) {
+      const url = new URL(req.url);
+      expect(url.origin).toBe('https://generativelanguage.googleapis.com');
+      expect(url.pathname.startsWith('/v1beta/models/')).toBe(true);
+      expect(url.pathname.slice('/v1beta/models/'.length)).not.toContain('/');
+      expect(url.search).toBe('');
+      expect(url.hash).toBe('');
+    }
   });
 });
