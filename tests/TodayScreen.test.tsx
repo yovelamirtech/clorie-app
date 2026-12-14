@@ -150,7 +150,7 @@ describe('TodayScreen', () => {
     });
 
     it('asks, and goes on with the answer', async () => {
-      const calls = stubNetwork((c) => gemini(c.body!.includes('clarification_answers') ? okResult : { status: 'needs_clarification', questions: [{ id: 'q', question: 'בשמן?', options: ['כן', 'לא'] }] }));
+      const calls = stubNetwork((c) => gemini(c.body!.includes('The user already answered these questions') ? okResult : { status: 'needs_clarification', questions: [{ id: 'q', question: 'בשמן?', options: ['כן', 'לא'] }] }));
       const { store } = await setup();
       sendText('חביתה');
       await screen.findByText('בשמן?');

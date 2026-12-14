@@ -51,6 +51,9 @@ async function setup(s: Partial<Settings> = {}, queue: QueueItem[] = [], library
 
 type Hook = Awaited<ReturnType<typeof setup>>;
 
+/** The user message a Gemini request carried. */
+const userText = (c: { body?: string }): string => JSON.parse(c.body ?? '{}').contents[0].parts[0].text;
+
 async function send(hook: Hook, text: string, date = todayKey(), meal: MealType | null = null) {
   act(() => hook.result.current.flow.setDraft(text));
   act(() => hook.result.current.flow.send(date, meal));
@@ -180,7 +183,7 @@ describe('useAddFlow, direct to Gemini', () => {
     act(() => hook.result.current.flow.answer(id, [{ question: 'בשמן?', answer: 'כן' }]));
     await waitFor(() => expect(hook.result.current.store.entries).toHaveLength(1));
     expect(hook.result.current.store.entries[0].clarifications).toEqual([{ question: 'בשמן?', answer: 'כן' }]);
-    expect(calls[1].body).toContain('Q: בשמן?');
+    expect(userText(calls[1])).toContain('[{"question":"בשמן?","answer":"כן"}]');
   });
 
   it('a unit that differs from the library item\'s leads to a clarification question, and the answer is used', async () => {
@@ -203,7 +206,7 @@ describe('useAddFlow, direct to Gemini', () => {
 
     act(() => hook.result.current.flow.answer(q.id, [{ question: 'כמה שניצלים היו ב-300 גרם?', answer: '2' }]));
     await waitFor(() => expect(hook.result.current.store.entries).toHaveLength(1));
-    expect(calls[1].body).toContain('A: 2');
+    expect(userText(calls[1])).toContain('"answer":"2"');
     expect(hook.result.current.store.entries[0].items[0]).toMatchObject({ calories: 500, libraryItemId: 'sch' });
     // Asking changes nothing in the library.
     expect(hook.result.current.store.library.find((l) => l.id === 'sch')).toMatchObject({ unit: 'יחידה', caloriesPerUnit: 250 });
@@ -495,7 +498,6 @@ describe('useAddFlow, staying up to date', () => {
 });
 
 describe('useAddFlow, recalculating a day', () => {
-  const userText = (c: { body?: string }): string => JSON.parse(c.body ?? '{}').contents[0].parts[0].text;
   const at = new Date(Date.now() - 3600_000).toISOString();
   const old = (id: string, extra: Partial<Entry> = {}): Entry => ({
     id,
@@ -538,7 +540,7 @@ describe('useAddFlow, recalculating a day', () => {
     expect(hook.result.current.flow.lastAddedId).toBeNull();
     expect(calls).toHaveLength(1);
     // With the answers it was given, and the meal it had.
-    expect(userText(calls[0])).toContain('A: כן');
+    expect(userText(calls[0])).toContain('"answer":"כן"');
     expect(userText(calls[0])).toContain('The user marked the meal as breakfast');
   });
 
@@ -644,7 +646,6 @@ describe('useAddFlow, recalculating a day', () => {
 });
 
 describe('useAddFlow, correcting an entry', () => {
-  const userText = (c: { body?: string }): string => JSON.parse(c.body ?? '{}').contents[0].parts[0].text;
   const at = new Date(Date.now() - 3600_000).toISOString();
   const entry = (extra: Partial<Entry> = {}): Entry => ({
     id: 'a',
@@ -673,8 +674,8 @@ describe('useAddFlow, correcting an entry', () => {
     await waitFor(() => expect(hook.result.current.store.entries[0].title).toBe('סלט עם הרבה טחינה'));
 
     const text = userText(calls[0]);
-    expect(text).toContain('<food_description>\nסלט עם 3 כפות טחינה\n</food_description>');
-    expect(text).toContain('A: כן');
+    expect(text).toContain('<food_description>\n"סלט עם 3 כפות טחינה"\n</food_description>');
+    expect(text).toContain('"answer":"כן"');
     expect(text).toContain('"name":"טחינה","quantity":"3 כפות","calories":270,"protein":7.5,"assumption":"כף ≈ 90"');
     expect(text).toContain('<corrections>\n["בעצם זה היה יותר מ-3 כפות"]\n</corrections>');
 

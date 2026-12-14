@@ -1,6 +1,6 @@
 import type { AppData } from './db';
 import { MAX_CORRECTIONS, MAX_CORRECTION_LENGTH } from '../ai/food';
-import type { Entry, LibraryItem, LibraryVariant, Settings, WeightEntry } from '../types';
+import type { Clarification, Entry, LibraryItem, LibraryVariant, Settings, WeightEntry } from '../types';
 import { todayKey } from '../utils/dates';
 import { isMealType, mealTypesFrom } from '../utils/meals';
 
@@ -86,6 +86,15 @@ function correctionsFrom(v: unknown): string[] | undefined {
   return list.length ? list : undefined;
 }
 
+/** An entry's valid clarification answers, without fields this version doesn't know; undefined when there are none. */
+function clarificationsFrom(v: unknown): Clarification[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const list = v.flatMap((x): Clarification[] =>
+    isObj(x) && isStr(x.question) && isStr(x.answer) ? [{ question: x.question, answer: x.answer }] : [],
+  );
+  return list.length ? list : undefined;
+}
+
 function checkEntry(v: unknown): v is Entry {
   return (
     isObj(v) && isStr(v.id) && isStr(v.date) && /^\d{4}-\d{2}-\d{2}$/.test(v.date) && isStr(v.createdAt) &&
@@ -137,9 +146,17 @@ export function parseBackup(text: string): Backup {
         ...(unverified === true ? { unverified } : {}),
       };
     }),
-    entries: raw.entries.map(({ mealType, corrections, ...e }) => {
+    entries: raw.entries.map(({ mealType, corrections, originalText, clarifications, ...e }) => {
       const notes = correctionsFrom(corrections);
-      return { ...e, ...(isMealType(mealType) ? { mealType } : {}), ...(notes ? { corrections: notes } : {}) };
+      const answers = clarificationsFrom(clarifications);
+      return {
+        ...e,
+        // The text is sent to the AI again on a recalculation; anything but text counts as none.
+        originalText: isStr(originalText) ? originalText : '',
+        ...(answers ? { clarifications: answers } : {}),
+        ...(isMealType(mealType) ? { mealType } : {}),
+        ...(notes ? { corrections: notes } : {}),
+      };
     }),
     weights: weights.map(({ date, kg, updatedAt }) => ({ date, kg, updatedAt })),
   };
