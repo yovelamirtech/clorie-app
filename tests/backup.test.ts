@@ -112,6 +112,24 @@ describe('parseBackup', () => {
     expect(b.entries[0]).not.toHaveProperty('mealType');
   });
 
+  it("keeps an entry's text and clarifications only when they're text", () => {
+    const answer = { question: 'בשמן?', answer: 'כן' };
+    const b = parseBackup(
+      file({
+        entries: [
+          entry('a', { originalText: { x: 1 } as never, clarifications: [answer, { question: 'q', answer: 3 }, 'x', { ...answer, extra: 1 }] as never }),
+          entry('b', { originalText: undefined as never, clarifications: 'כן' as never }),
+          entry('c', { clarifications: [{ question: 1 }] as never }),
+        ],
+      }),
+    );
+    expect(b.entries[0]).toMatchObject({ originalText: '', clarifications: [answer, answer] });
+    expect(b.entries[1].originalText).toBe('');
+    expect(b.entries[1]).not.toHaveProperty('clarifications');
+    expect(b.entries[2]).toMatchObject({ originalText: 'ביצה' });
+    expect(b.entries[2]).not.toHaveProperty('clarifications');
+  });
+
   it("keeps an entry's corrections as text only, cut to what the form allows", () => {
     const b = parseBackup(
       file({
