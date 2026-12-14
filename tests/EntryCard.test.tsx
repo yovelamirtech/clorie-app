@@ -9,9 +9,14 @@ vi.mock('idb-keyval', () => import('./helpers/idb'));
 
 // Keeps the card on the store's current version of the entry, like the Today screen does.
 import { useStore } from '../src/store/store';
-function Card({ id, expanded = true, onToggle = () => {} }: { id: string; expanded?: boolean; onToggle?: () => void }) {
+function Card({ id, expanded = true, onToggle = () => {}, onCorrect }: {
+  id: string;
+  expanded?: boolean;
+  onToggle?: () => void;
+  onCorrect?: (note: string) => void;
+}) {
   const found = useStore().entries.find((e) => e.id === id);
-  return found ? <EntryCard entry={found} expanded={expanded} highlight={false} onToggle={onToggle} /> : <div>נמחק</div>;
+  return found ? <EntryCard entry={found} expanded={expanded} highlight={false} onToggle={onToggle} onCorrect={onCorrect} /> : <div>נמחק</div>;
 }
 
 const setup = async (e: Entry, library: LibraryItem[] = [], props: Partial<Parameters<typeof Card>[0]> = {}) => {
@@ -417,6 +422,42 @@ describe('EntryCard', () => {
       await flush();
       expect(current()).not.toHaveProperty('planned');
       expect(current()).not.toHaveProperty('eatenAt');
+    });
+  });
+
+  describe('correcting the estimate', () => {
+    it('lists the corrections the entry was given', async () => {
+      await setup(entry('e', { corrections: ['בלי עגבניות', 'יותר טחינה'] }));
+      expect(screen.getByText('בלי עגבניות')).toBeTruthy();
+      expect(screen.getByText('יותר טחינה')).toBeTruthy();
+    });
+
+    it('is offered only when the screen can send it', async () => {
+      await setup(entry('e'));
+      expect(screen.queryByRole('button', { name: /תיקון החישוב/ })).toBeNull();
+    });
+
+    it('sends what the user wrote, trimmed, and closes the form', async () => {
+      const onCorrect = vi.fn();
+      await setup(entry('e'), [], { onCorrect });
+      fireEvent.click(btn(/תיקון החישוב/));
+      const send = btn('שליחה');
+      expect(send.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('מה לא מדויק?'), { target: { value: '  בעצם זה היה יותר מ-3 כפות ' } });
+      fireEvent.click(send);
+      expect(onCorrect).toHaveBeenCalledWith('בעצם זה היה יותר מ-3 כפות');
+      expect(screen.queryByLabelText('מה לא מדויק?')).toBeNull();
+      expect(btn(/מחיקת הרישום/)).toBeTruthy();
+    });
+
+    it('cancelling sends nothing', async () => {
+      const onCorrect = vi.fn();
+      await setup(entry('e'), [], { onCorrect });
+      fireEvent.click(btn(/תיקון החישוב/));
+      fireEvent.change(screen.getByLabelText('מה לא מדויק?'), { target: { value: 'יותר' } });
+      fireEvent.click(btn('ביטול'));
+      expect(onCorrect).not.toHaveBeenCalled();
+      expect(btn(/תיקון החישוב/)).toBeTruthy();
     });
   });
 });

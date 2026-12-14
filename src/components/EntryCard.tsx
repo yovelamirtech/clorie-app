@@ -7,7 +7,7 @@ import { withoutMealPrefix } from '../utils/meals';
 import { CALORIE_WARNING, entryCalories, entryTime, fmt1, fmtInt, parseNum, round1 } from '../utils/common';
 import { ConfirmDialog, Dialog } from './Dialog';
 import { LibraryItemForm, type LibraryDraft } from './LibraryItemForm';
-import { Book, Check, Pencil, Trash, Warn } from './Icons';
+import { Book, Check, Pencil, Refresh, Trash, Warn } from './Icons';
 import { TimeChip } from './TimeChip';
 
 type Suggestion = { itemId: string; draft: LibraryDraft; isUpdate: boolean; basis: string };
@@ -150,17 +150,51 @@ function ItemRow({ item, onSave, onDelete }: {
   );
 }
 
-export function EntryCard({ entry, expanded, highlight, onToggle }: {
+/** Asks the AI to work an entry out again from what the user says is wrong with it. */
+function CorrectionForm({ onSubmit, onCancel }: { onSubmit: (note: string) => void; onCancel: () => void }) {
+  const [note, setNote] = useState('');
+  return (
+    <form
+      className="mt-3 flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (note.trim()) onSubmit(note.trim());
+      }}
+    >
+      <label className="flex flex-col gap-1 text-[0.9rem] font-medium">
+        מה לא מדויק?
+        <textarea
+          className="input font-normal"
+          rows={2}
+          autoFocus
+          placeholder="למשל: בעצם זה היה יותר מ-3 כפות"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </label>
+      <div className="text-[0.8rem] text-muted">ה-AI יקבל את מה שכתבת, את החישוב הנוכחי ואת התיקון, ויחשב מחדש.</div>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onCancel}>ביטול</button>
+        <button type="submit" className="btn btn-primary" disabled={!note.trim()}>שליחה</button>
+      </div>
+    </form>
+  );
+}
+
+export function EntryCard({ entry, expanded, highlight, onToggle, onCorrect }: {
   entry: Entry;
   expanded: boolean;
   highlight: boolean;
   onToggle: () => void;
+  /** Sends a correction to the AI; unset when the entry can't be corrected now (no text, or already on its way). */
+  onCorrect?: (note: string) => void;
 }) {
   const { library, actions } = useStore();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteItemId, setDeleteItemId] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [mismatch, setMismatch] = useState<Mismatch | null>(null);
+  const [correcting, setCorrecting] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -265,6 +299,13 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
               ))}
             </ul>
           ) : null}
+          {entry.corrections?.length ? (
+            <ul className="m-0 mt-1.5 p-0 list-none text-[0.8rem] text-muted [&_b]:font-medium [&_b]:text-text">
+              {entry.corrections.map((c, i) => (
+                <li key={i} className="whitespace-pre-wrap">תיקון: <b>{c}</b></li>
+              ))}
+            </ul>
+          ) : null}
           <ul className="list-none m-0 mt-2 p-0">
             {entry.items.map((item) => (
               <ItemRow
@@ -286,11 +327,23 @@ export function EntryCard({ entry, expanded, highlight, onToggle }: {
           {addedNames.length > 0 && (
             <div className="flex items-center gap-1 mt-2 text-[0.8rem] text-muted"><Book size={12} /> נוסף למאגר: {addedNames.join(', ')}</div>
           )}
-          <div className="row-end">
-            <button className="btn btn-ghost-danger" onClick={() => setConfirmDelete(true)}>
-              <Trash /> מחיקת הרישום
-            </button>
-          </div>
+          {correcting && onCorrect ? (
+            <CorrectionForm
+              onCancel={() => setCorrecting(false)}
+              onSubmit={(note) => { setCorrecting(false); onCorrect(note); }}
+            />
+          ) : (
+            <div className="row-end">
+              {onCorrect && (
+                <button className="btn" onClick={() => setCorrecting(true)}>
+                  <Refresh /> תיקון החישוב
+                </button>
+              )}
+              <button className="btn btn-ghost-danger" onClick={() => setConfirmDelete(true)}>
+                <Trash /> מחיקת הרישום
+              </button>
+            </div>
+          )}
         </div>
       )}
 

@@ -77,6 +77,18 @@ export type ParsedItem = {
   newLibraryItem?: NewLibraryItem;
 };
 
+/** An earlier estimate of the same text, as the user saw it. */
+export type PreviousEstimate = {
+  title: string;
+  items: { name: string; quantity: string; calories: number; protein: number; assumption?: string }[];
+};
+
+/** What the user said about earlier estimates of the same text. */
+export type Correction = {
+  notes: string[]; // oldest first
+  previous?: PreviousEstimate; // the estimate the last note is about; unset when the entry is just recalculated
+};
+
 export type FoodResult =
   | { status: 'needs_clarification'; questions: Question[] }
   | { status: 'ok'; title: string; items: ParsedItem[]; mealType?: MealType };
@@ -150,6 +162,13 @@ Saving to the library
   - caloriesStated: true if the user wrote this item's calories explicitly, otherwise false.
 - For items that matched a library item, set saveToLibrary to false (a new version of it goes in newVariantLabel instead).
 
+Corrections
+- The user message may include <corrections>: what the user said about an earlier estimate of the same text, oldest first. It may also include <previous_estimate>: the estimate the last correction is about, as the user saw it (its calories include the safety margin).
+- A correction is a fact from the user. It overrides the food description, your assumptions and the previous estimate wherever they conflict (e.g. "בעצם זה היה יותר מ-3 כפות" means more than 3 tablespoons; use a realistic amount above 3, not exactly 3).
+- A vague correction (e.g. "נראה לי שזה היה יותר", "זה יצא מעט מדי") still points in a direction: revise the assumptions it most likely refers to (portion size, amount of oil or sauce, the value per 100 g) in that direction, to a realistic value.
+- Estimate the whole entry again with the corrections. Keep what they don't change as in the previous estimate, so the result differs only where the user meant it to. Say briefly in assumption what changed because of a correction.
+- Don't ask about what a correction settles.
+
 Meal type
 - mealType: the meal the food was eaten at: "breakfast", "lunch", "dinner", or "snack" (something small between meals).
 - If the user message says the user marked the meal, use that meal.
@@ -162,7 +181,13 @@ Output
 - calories: whole numbers. protein: grams, one decimal place.
 - All user-facing text in Hebrew.`;
 
-export function buildUserMessage(text: string, library: LibraryItem[], hint: MealHint, answers?: Clarification[]): string {
+export function buildUserMessage(
+  text: string,
+  library: LibraryItem[],
+  hint: MealHint,
+  answers?: Clarification[],
+  correction?: Correction,
+): string {
   const lib = library.map((i) => ({
     id: i.id,
     name: i.name,
@@ -188,6 +213,10 @@ export function buildUserMessage(text: string, library: LibraryItem[], hint: Mea
       '\n\n<clarification_answers>\n' +
       answers.map((a) => `Q: ${a.question}\nA: ${a.answer}`).join('\n\n') +
       '\n</clarification_answers>\n\nThe user already answered these questions. Do not ask again; return status "ok".';
+  }
+  if (correction?.previous) msg += `\n\n<previous_estimate>\n${JSON.stringify(correction.previous)}\n</previous_estimate>`;
+  if (correction?.notes.length) {
+    msg += `\n\n<corrections>\n${correction.notes.map((n) => `- ${n}`).join('\n')}\n</corrections>`;
   }
   return msg;
 }

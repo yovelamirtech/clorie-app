@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AiError, FALL_BACK_ON, analyzeFood, buildAnalyzeRequestChain, nextModelInChain, parseAnalyzeResponse, type FoodResult } from '../ai';
+import {
+  AiError,
+  FALL_BACK_ON,
+  analyzeFood,
+  buildAnalyzeRequestChain,
+  nextModelInChain,
+  parseAnalyzeResponse,
+  type Correction,
+  type FoodResult,
+} from '../ai';
 import { RelayError, deleteJob, getJob, putJob, relayConfig } from '../services/relay';
 import { describeRelayFailure } from '../services/relayJobs';
 import { refreshStale, withAutoLibrary } from '../utils/autoLibrary';
@@ -12,7 +21,7 @@ import { todayKey } from '../utils/dates';
 type Loading = Extract<QueueItem, { phase: 'loading' }>;
 
 /** The parts of a queue item that stay the same through every phase. */
-const base = ({ id, text, date, createdAt, eatenAt, mealType, planned, recalcOf, skipLibrary }: QueueItem) => ({
+const base = ({ id, text, date, createdAt, eatenAt, mealType, planned, recalcOf, correction, skipLibrary }: QueueItem) => ({
   id,
   text,
   date,
@@ -21,12 +30,19 @@ const base = ({ id, text, date, createdAt, eatenAt, mealType, planned, recalcOf,
   ...(mealType ? { mealType } : {}),
   ...(planned ? { planned } : {}),
   ...(recalcOf ? { recalcOf } : {}),
+  ...(correction ? { correction } : {}),
   ...(skipLibrary?.length ? { skipLibrary } : {}),
 });
 
 /** An entry the AI worked out from its text that the user hasn't changed by hand, so it can be recalculated. */
 export const canRecalc = (e: Entry) =>
   !!e.originalText.trim() && !e.computedLocally && !e.editedByUser && !e.items.some((i) => i.editedByUser);
+
+/** An entry the user can correct: one the AI worked out, or can work out, from its text. */
+export const canCorrect = (e: Entry) => !!e.originalText.trim();
+
+/** A request that the user's correction of an entry sent: its result replaces the entry even if it was changed by hand. */
+const isCorrection = (item: QueueItem) => !!item.correction?.previous;
 
 /** The library sent with a request: without the stale items a recalculation leaves out. */
 const libraryFor = (item: QueueItem, library: LibraryItem[]) =>
@@ -90,8 +106,9 @@ export function useAddFlow() {
       const mealType = item.mealType ?? res.mealType ?? mealByTime(new Date(eatenAt ?? createdAt));
       const { library, entries } = latest.current;
       const old = item.recalcOf ? entries.find((e) => e.id === item.recalcOf) : undefined;
-      // The entry was deleted or changed by hand while it was being recalculated: keep it as it is.
-      if (item.recalcOf && (!old || !canRecalc(old))) return;
+      // The entry was deleted, or changed by hand while it was being recalculated: keep it as it is. The user's
+      // own correction is sent from the entry as it is, edits included, so it replaces them.
+      if (item.recalcOf && (!old || (!isCorrection(item) && !canRecalc(old)))) return;
       const auto = withAutoLibrary(res.items, libraryFor(item, library), mealType);
       const stale = library.filter((l) => item.skipLibrary?.includes(l.id));
       const { items, added, updated } = old ? refreshStale(auto, stale, old.items) : auto;
@@ -99,6 +116,10 @@ export function useAddFlow() {
         // A recalculation keeps the entry (its id, time and planned state) and replaces what the AI worked out.
         const next: Entry = { ...old, title: res.title, items, mealType };
         if (answers?.length) next.clarifications = answers;
+        if (item.correction?.notes.length) next.corrections = item.correction.notes;
+        // The AI has worked out the whole entry again.
+        delete next.editedByUser;
+        delete next.computedLocally;
         latest.current.actions.updateEntry(next);
       } else {
         const entry: Entry = {
@@ -147,7 +168,7 @@ export function useAddFlow() {
           let res: FoodResult;
           for (;;) {
             try {
-              res = await analyzeFood({ ...cfg, model }, item.text, library, hint, item.answers);
+              res = await analyzeFood({ ...cfg, model }, item.text, library, hint, item.answers, item.correction);
               break;
             } catch (e) {
               const next = e instanceof AiError && FALL_BACK_ON.has(e.kind) ? nextModelInChain(model) : undefined;
@@ -166,7 +187,7 @@ export function useAddFlow() {
         try {
           status = item.relay?.accepted ? await getJob(relay, item.attempt) : null;
           // Unknown to the relay (never arrived, or expired): send it (again).
-          status ??= await putJob(relay, item.attempt, buildAnalyzeRequestChain(cfg, item.text, library, hint, item.answers));
+          status ??= await putJob(relay, item.attempt, buildAnalyzeRequestChain(cfg, item.text, library, hint, item.answers, item.correction));
         } catch (e) {
           if (e instanceof RelayError && e.kind === 'unreachable') {
             const relay = { attempts: 0, accepted: false, ...item.relay, offline: true };
@@ -268,35 +289,65 @@ export function useAddFlow() {
     [start],
   );
 
+  /** A request that works out `e` again; its result replaces the entry's items in place. */
+  const resend = useCallback(
+    (e: Entry, correction?: Correction) => {
+      // Foods the entry added to the library that the user hasn't checked are left out, then updated.
+      const unverified = new Set(latest.current.library.filter((l) => l.unverified).map((l) => l.id));
+      const skip = [...new Set(e.items.flatMap((i) => (i.addedToLibrary && i.libraryItemId && unverified.has(i.libraryItemId) ? [i.libraryItemId] : [])))];
+      start({
+        id: uid(),
+        text: e.originalText,
+        date: e.date,
+        createdAt: e.createdAt,
+        ...(e.eatenAt ? { eatenAt: e.eatenAt } : {}),
+        ...(e.mealType ? { mealType: e.mealType } : {}),
+        ...(e.planned ? { planned: true } : {}),
+        ...(e.clarifications?.length ? { answers: e.clarifications } : {}),
+        recalcOf: e.id,
+        ...(correction ? { correction } : {}),
+        ...(skip.length ? { skipLibrary: skip } : {}),
+      }, false);
+    },
+    [start],
+  );
+
+  const busyIds = () => new Set(latest.current.queue.flatMap((q) => (q.recalcOf ? [q.recalcOf] : [])));
+
   /**
    * Send the day's entries to the AI again (e.g. after a change in how it estimates), each with the answers
-   * it was given. Each result replaces its entry's items in place. Entries changed by hand, entries worked
-   * out without the AI and entries already on their way are left out. Returns how many were sent.
+   * and corrections it was given. Each result replaces its entry's items in place. Entries changed by hand,
+   * entries worked out without the AI and entries already on their way are left out. Returns how many were sent.
    */
   const recalc = useCallback(
     (date: string): number => {
-      const { entries, library, queue } = latest.current;
-      const busy = new Set(queue.flatMap((q) => (q.recalcOf ? [q.recalcOf] : [])));
-      const unverified = new Set(library.filter((l) => l.unverified).map((l) => l.id));
-      const targets = entries.filter((e) => e.date === date && canRecalc(e) && !busy.has(e.id));
-      for (const e of targets) {
-        const skip = [...new Set(e.items.flatMap((i) => (i.addedToLibrary && i.libraryItemId && unverified.has(i.libraryItemId) ? [i.libraryItemId] : [])))];
-        start({
-          id: uid(),
-          text: e.originalText,
-          date: e.date,
-          createdAt: e.createdAt,
-          ...(e.eatenAt ? { eatenAt: e.eatenAt } : {}),
-          ...(e.mealType ? { mealType: e.mealType } : {}),
-          ...(e.planned ? { planned: true } : {}),
-          ...(e.clarifications?.length ? { answers: e.clarifications } : {}),
-          recalcOf: e.id,
-          ...(skip.length ? { skipLibrary: skip } : {}),
-        }, false);
-      }
+      const busy = busyIds();
+      const targets = latest.current.entries.filter((e) => e.date === date && canRecalc(e) && !busy.has(e.id));
+      for (const e of targets) resend(e, e.corrections?.length ? { notes: e.corrections } : undefined);
       return targets.length;
     },
-    [start],
+    [resend],
+  );
+
+  /**
+   * The user says what's wrong with an entry's estimate ("בעצם זה היה יותר מ-3 כפות"). The AI works it out
+   * again from its text, the estimate as it is now (hand edits included) and everything the user said about it.
+   */
+  const correct = useCallback(
+    (entryId: string, note: string): boolean => {
+      const e = latest.current.entries.find((x) => x.id === entryId);
+      const text = note.trim();
+      if (!e || !text || !canCorrect(e) || busyIds().has(e.id)) return false;
+      const previous = {
+        title: e.title,
+        items: e.items.map(({ name, quantity, calories, protein, assumption }) => ({
+          name, quantity, calories, protein, ...(assumption ? { assumption } : {}),
+        })),
+      };
+      resend(e, { notes: [...(e.corrections ?? []), text], previous });
+      return true;
+    },
+    [resend],
   );
 
   /**
@@ -317,7 +368,7 @@ export function useAddFlow() {
 
   const clearLastAdded = useCallback(() => setLastAddedId(null), []);
 
-  return { draft, setDraft, queue, send, recalc, retry, answer, cancel, lastAddedId, clearLastAdded };
+  return { draft, setDraft, queue, send, recalc, correct, retry, answer, cancel, lastAddedId, clearLastAdded };
 }
 
 export type AddFlow = ReturnType<typeof useAddFlow>;

@@ -641,3 +641,122 @@ describe('useAddFlow, recalculating a day', () => {
     expect(hook.result.current.store.entries[0]).toMatchObject({ id: 'b', title: 'ישן' });
   });
 });
+
+describe('useAddFlow, correcting an entry', () => {
+  const userText = (c: { body?: string }): string => JSON.parse(c.body ?? '{}').contents[0].parts[0].text;
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  const entry = (extra: Partial<Entry> = {}): Entry => ({
+    id: 'a',
+    date: todayKey(),
+    createdAt: at,
+    originalText: 'סלט עם 3 כפות טחינה',
+    title: 'סלט',
+    items: [{ id: 'i', name: 'טחינה', quantity: '3 כפות', calories: 270, protein: 7.5, assumption: 'כף ≈ 90' }],
+    mealType: 'lunch',
+    ...extra,
+  });
+
+  async function setupWith(entries: Entry[], library: LibraryItem[] = [egg], s: Partial<Settings> = {}) {
+    kv.set('entries', entries);
+    return setup(s, [], library);
+  }
+
+  it('sends the text, the estimate as it is and the correction, and replaces the entry in place', async () => {
+    const calls = stubNetwork(() => gemini(okResult({ title: 'סלט עם הרבה טחינה' })));
+    const answers = [{ question: 'גולמית?', answer: 'כן' }];
+    const hook = await setupWith([entry({ clarifications: answers, eatenAt: at })]);
+    let sent = false;
+    act(() => void (sent = hook.result.current.flow.correct('a', '  בעצם זה היה יותר מ-3 כפות ')));
+    expect(sent).toBe(true);
+    expect(hook.result.current.store.queue[0]).toMatchObject({ recalcOf: 'a', correction: { notes: ['בעצם זה היה יותר מ-3 כפות'] } });
+    await waitFor(() => expect(hook.result.current.store.entries[0].title).toBe('סלט עם הרבה טחינה'));
+
+    const text = userText(calls[0]);
+    expect(text).toContain('<food_description>\nסלט עם 3 כפות טחינה\n</food_description>');
+    expect(text).toContain('A: כן');
+    expect(text).toContain('"name":"טחינה","quantity":"3 כפות","calories":270,"protein":7.5,"assumption":"כף ≈ 90"');
+    expect(text).toContain('<corrections>\n- בעצם זה היה יותר מ-3 כפות\n</corrections>');
+
+    const { entries, queue } = hook.result.current.store;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      id: 'a', createdAt: at, eatenAt: at, clarifications: answers, mealType: 'lunch',
+      corrections: ['בעצם זה היה יותר מ-3 כפות'],
+      items: [{ name: 'ביצים', calories: 146 }],
+    });
+    expect(queue).toEqual([]);
+  });
+
+  it('replaces hand edits and an entry worked out without the AI, since the estimate sent included them', async () => {
+    const calls = stubNetwork(() => gemini(okResult()));
+    const hook = await setupWith([
+      entry({ computedLocally: true, editedByUser: true, items: [{ id: 'i', name: 'טחינה', quantity: '3 כפות', calories: 200, protein: 7, editedByUser: true }] }),
+    ]);
+    act(() => void hook.result.current.flow.correct('a', 'יותר'));
+    await waitFor(() => expect(hook.result.current.store.entries[0].title).toBe('חביתה'));
+    expect(userText(calls[0])).toContain('"calories":200');
+    const [e] = hook.result.current.store.entries;
+    expect(e.editedByUser).toBeUndefined();
+    expect(e.computedLocally).toBeUndefined();
+    expect(e.items[0].editedByUser).toBeUndefined();
+  });
+
+  it('sends earlier corrections too, and a later recalculation of the day keeps them', async () => {
+    const calls = stubNetwork(() => gemini(okResult()));
+    const hook = await setupWith([entry({ corrections: ['בלי עגבניות'] })]);
+    act(() => void hook.result.current.flow.correct('a', 'יותר טחינה'));
+    await waitFor(() => expect(hook.result.current.store.entries[0].corrections).toEqual(['בלי עגבניות', 'יותר טחינה']));
+    expect(userText(calls[0])).toContain('- בלי עגבניות\n- יותר טחינה');
+
+    act(() => void hook.result.current.flow.recalc(todayKey()));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(userText(calls[1])).toContain('<corrections>\n- בלי עגבניות\n- יותר טחינה\n</corrections>');
+    expect(userText(calls[1])).not.toContain('previous_estimate');
+    await waitFor(() => expect(hook.result.current.store.queue).toEqual([]));
+    expect(hook.result.current.store.entries[0].corrections).toEqual(['בלי עגבניות', 'יותר טחינה']);
+  });
+
+  it('sends nothing for an empty note, an entry without text, a missing entry, or one already on its way', async () => {
+    const calls = stubNetwork(() => gemini(question));
+    const hook = await setupWith([entry(), entry({ id: 'manual', originalText: '' })]);
+    const tries = [['a', '  '], ['manual', 'יותר'], ['nope', 'יותר']];
+    for (const [id, note] of tries) {
+      let sent = true;
+      act(() => void (sent = hook.result.current.flow.correct(id, note)));
+      expect(sent).toBe(false);
+    }
+    act(() => void hook.result.current.flow.correct('a', 'יותר'));
+    let again = true;
+    act(() => void (again = hook.result.current.flow.correct('a', 'עוד יותר')));
+    expect(again).toBe(false);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(hook.result.current.store.queue).toHaveLength(1);
+  });
+
+  it('goes through the relay with the correction in the request', async () => {
+    const calls = stubNetwork((c) => {
+      if (c.method === 'PUT') return json({ state: 'done', attempts: 1, status: 200, body: geminiBody(okResult()) });
+      return new Response(null, { status: 204 });
+    });
+    const hook = await setupWith([entry()], [egg], { relayUrl: RELAY_URL, relayToken: 'pw' });
+    act(() => void hook.result.current.flow.correct('a', 'יותר'));
+    await waitFor(() => expect(hook.result.current.store.entries[0].corrections).toEqual(['יותר']));
+    expect(calls.every(isRelay)).toBe(true);
+    expect(calls.find((c) => c.method === 'PUT')?.body).toContain('previous_estimate');
+  });
+
+  it('drops the result when the entry was deleted meanwhile', async () => {
+    stubNetwork(() => gemini(question));
+    const hook = await setupWith([entry()]);
+    act(() => void hook.result.current.flow.correct('a', 'יותר'));
+    await waitFor(() => expect(hook.result.current.store.queue[0]?.phase).toBe('clarify'));
+    act(() => hook.result.current.store.actions.deleteEntry('a'));
+    stubNetwork(() => gemini(okResult()));
+    const card = hook.result.current.store.queue[0];
+    // The card keeps the correction through the question.
+    expect(card.correction?.notes).toEqual(['יותר']);
+    act(() => hook.result.current.flow.answer(card.id, [{ question: 'בשמן?', answer: 'לא' }]));
+    await waitFor(() => expect(hook.result.current.store.queue).toEqual([]));
+    expect(hook.result.current.store.entries).toEqual([]);
+  });
+});

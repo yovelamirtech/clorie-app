@@ -16,5 +16,5 @@ export {
   recommendMeals,
   testConnection,
 } from './gemini';
-export { AiError, type AiErrorKind, type FoodResult, type HttpRequest, type Question } from './food';
+export { AiError, type AiErrorKind, type Correction, type FoodResult, type HttpRequest, type Question } from './food';
 export { OVER_TARGET_BUDGET, type MealOption, type RecommendRequest } from './recommend';
