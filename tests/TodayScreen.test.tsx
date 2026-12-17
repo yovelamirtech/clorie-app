@@ -209,6 +209,46 @@ describe('TodayScreen', () => {
     });
   });
 
+  describe('composing a portion', () => {
+    const library = [
+      libItem('pasta', { name: 'פסטה', unit: '100 גרם', caloriesPerUnit: 150, mealTypes: ['lunch'] }),
+      libItem('sauce', { name: 'בולונז', unit: 'מצקת', caloriesPerUnit: 100, mealTypes: ['lunch'] }),
+    ];
+    const addFood = (name: string) => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'חיפוש במאגר' }), { target: { value: name } });
+      fireEvent.click(btn(new RegExp(`^${name}`)));
+    };
+
+    it('logs the portion with the marked meal, teaches it to the foods, and opens the entry', async () => {
+      const { store } = await setup({ library, settings: settings({ apiKey: '' }) });
+      fireEvent.click(btn('ערב'));
+      fireEvent.click(btn(/הרכב מנה/));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByRole('button', { name: 'ערב' }).getAttribute('aria-pressed')).toBe('true');
+      fireEvent.change(within(dialog).getByRole('textbox', { name: /תקציב/ }), { target: { value: '400' } });
+      addFood('פסטה');
+      addFood('בולונז');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'רישום' }));
+      await flush();
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(store().entries).toHaveLength(1);
+      expect(store().entries[0]).toMatchObject({ title: 'פסטה ובולונז', mealType: 'dinner', computedLocally: true });
+      expect(store().entries[0].items.map((i) => i.quantity)).toEqual(['130 גרם', '2 מצקות']);
+      expect(store().library.map((i) => i.mealTypes)).toEqual([['lunch', 'dinner'], ['lunch', 'dinner']]);
+      expect(btn('ערב').getAttribute('aria-pressed')).toBe('false');
+      expect(screen.getByRole('button', { expanded: true }).textContent).toContain('פסטה ובולונז');
+    });
+
+    it('can be cancelled', async () => {
+      const { store } = await setup({ library });
+      fireEvent.click(btn(/הרכב מנה/));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'ביטול' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(store().entries).toEqual([]);
+    });
+  });
+
   describe('quick picks', () => {
     const library = [libItem('egg', { name: 'ביצה', mealTypes: ['breakfast'] })];
     const entries = [eaten('e1', 'egg', 'breakfast')];

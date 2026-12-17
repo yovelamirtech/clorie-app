@@ -11,11 +11,12 @@ import { Composer } from '../components/Composer';
 import { DateHeader } from '../components/DateHeader';
 import { DaySummary } from '../components/DaySummary';
 import { EntryCard } from '../components/EntryCard';
-import { Plus, Refresh, Scale } from '../components/Icons';
+import { Bowl, Plus, Refresh, Scale } from '../components/Icons';
 import { ConfirmDialog } from '../components/Dialog';
 import { ManualEntryForm } from '../components/ManualEntryForm';
 import { MealSuggest } from '../components/MealSuggest';
 import { PendingCard } from '../components/PendingCard';
+import { PortionComposer } from '../components/PortionComposer';
 import { QuickPicks } from '../components/QuickPicks';
 import { MealTags } from '../components/MealTags';
 import { WeightForm } from '../components/WeightForm';
@@ -32,6 +33,7 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [addingManual, setAddingManual] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [confirmRecalc, setConfirmRecalc] = useState(false);
   const [editingWeight, setEditingWeight] = useState(false);
   // The meal marked for the next message or quick pick; null = by the time. Cleared on another day.
@@ -132,6 +134,9 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
           <button className="btn text-muted" onClick={() => setAddingManual(true)}>
             <Plus size={18} /> הוסף רישום
           </button>
+          <button className="btn text-muted" onClick={() => setComposing(true)}>
+            <Bowl size={18} /> הרכב מנה
+          </button>
           {recalcCount > 0 && (
             <button className="btn text-muted" onClick={() => setConfirmRecalc(true)}>
               <Refresh size={18} /> חישוב מחדש
@@ -180,6 +185,28 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
           onDelete={() => {
             actions.setWeight(date, null);
             setEditingWeight(false);
+          }}
+        />
+      )}
+
+      {composing && (
+        <PortionComposer
+          date={date}
+          dayEntries={dayEntries}
+          target={settings.dailyTarget}
+          marked={meal}
+          onCancel={() => setComposing(false)}
+          onSubmit={(entry) => {
+            actions.addEntry(entry);
+            if (entry.mealType) {
+              const ids = new Set(entry.items.flatMap((i) => (i.libraryItemId ? [i.libraryItemId] : [])));
+              const mealType = entry.mealType;
+              actions.updateLibrary((l) => learnMealType(l, ids, mealType));
+            }
+            setComposing(false);
+            setMeal(null);
+            setExpandedId(entry.id);
+            setFlashId(entry.id);
           }}
         />
       )}

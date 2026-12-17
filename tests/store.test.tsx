@@ -143,6 +143,18 @@ describe('store actions', () => {
     expect(kv.get('ui')).toEqual({ installBannerDismissed: true });
   });
 
+  it('updateUi can work from the latest prefs', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.actions.updateUi({ installBannerDismissed: true });
+      result.current.actions.updateUi((ui) => ({ typicalPortions: { ...ui.typicalPortions, a: [] } }));
+      result.current.actions.updateUi((ui) => ({ typicalPortions: { ...ui.typicalPortions, b: [] } }));
+    });
+    expect(result.current.ui).toEqual({ installBannerDismissed: true, typicalPortions: { a: [], b: [] } });
+    await flush();
+    expect(kv.get('ui')).toEqual({ installBannerDismissed: true, typicalPortions: { a: [], b: [] } });
+  });
+
   it('keeps the change in memory and logs when a write fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { result } = await setup();

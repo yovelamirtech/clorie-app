@@ -30,6 +30,9 @@ export const SINGULAR: Record<string, string> = {
   קופסאות: 'קופסה',
   שקיות: 'שקית',
   בקבוקים: 'בקבוק',
+  מצקות: 'מצקת',
+  צלחות: 'צלחת',
+  קערות: 'קערה',
 };
 
 /** Find the numeric amount in a free-text quantity like "4 יחידות", "1½ כוס", "חצי גביע", "330 גרם מבושל". */

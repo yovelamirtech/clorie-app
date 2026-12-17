@@ -28,7 +28,8 @@ type Actions = {
   updateLibrary: (fn: (l: LibraryItem[]) => LibraryItem[]) => void;
   /** Sets the weight logged on a day, or removes it when `kg` is null. */
   setWeight: (date: string, kg: number | null) => void;
-  updateUi: (patch: Partial<UiPrefs>) => void;
+  /** A function gets the latest prefs, for an update that waited on something (like an AI answer). */
+  updateUi: (patch: Partial<UiPrefs> | ((ui: UiPrefs) => Partial<UiPrefs>)) => void;
   /** Applied synchronously to the latest queue, so `fn` can also report what it found. */
   updateQueue: (fn: (q: QueueItem[]) => QueueItem[]) => void;
   /** Applied synchronously to the latest jobs, like updateQueue. */
@@ -107,7 +108,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         saveWeights(weights).catch(logErr);
       },
       updateUi(patch) {
-        const ui = { ...cur().ui, ...patch };
+        const ui = { ...cur().ui, ...(typeof patch === 'function' ? patch(cur().ui) : patch) };
         commit({ ...cur(), ui });
         saveUi(ui).catch(logErr);
       },

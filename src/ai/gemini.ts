@@ -3,6 +3,7 @@
 import type { Clarification, LibraryItem, MealType } from '../types';
 import { MEAL_TYPES, type MealHint } from '../utils/meals';
 import { CLASSIFY_PROMPT, buildClassifyMessage, validateClassification } from './classify';
+import { PORTION_PROMPT, type PortionFood, buildPortionMessage, validatePortions } from './portionRatio';
 import {
   type MealOption,
   RECOMMEND_PROMPT,
@@ -386,4 +387,32 @@ export function buildRecommendRequestChain(cfg: ApiConfig, req: RecommendRequest
 /** The relay's answer to buildRecommendRequestChain. Throws AiError. */
 export function parseRecommendResponse(status: number, bodyText: string, library: LibraryItem[]): MealOption[] {
   return validateRecommendations(parseGenerateResponse(status, bodyText), library);
+}
+
+const PORTION_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          amount: { type: 'NUMBER', description: "In the food's own unit." },
+        },
+        required: ['id', 'amount'],
+        propertyOrdering: ['id', 'amount'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+/**
+ * How much of each food goes into a usual serving of them together, in each food's own unit (item id →
+ * amount). Sent directly: the user is waiting for it, and it's asked once per set of foods.
+ */
+export async function typicalPortions(cfg: ApiConfig, foods: PortionFood[]): Promise<Map<string, number>> {
+  const parsed = await generateWithFallback(cfg, PORTION_PROMPT, buildPortionMessage(foods), PORTION_SCHEMA);
+  return validatePortions(parsed, foods);
 }

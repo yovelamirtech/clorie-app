@@ -85,6 +85,9 @@ describe('perUnitFrom', () => {
 
   it('keeps the words after the unit', () => {
     expect(perUnitFrom('2 כוסות חלב', 240, 12).unit).toBe('כוס חלב');
+    expect(perUnitFrom('2 מצקות', 240, 12).unit).toBe('מצקת');
+    expect(perUnitFrom('2 צלחות', 600, 30).unit).toBe('צלחת');
+    expect(perUnitFrom('2 קערות', 400, 10).unit).toBe('קערה');
   });
 
   it('drops an "about" prefix', () => {

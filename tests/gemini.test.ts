@@ -10,6 +10,7 @@ import {
   parseAnalyzeResponse,
   recommendMeals,
   testConnection,
+  typicalPortions,
 } from '../src/ai/gemini';
 import { AiError } from '../src/ai/food';
 import type { LibraryItem } from '../src/types';
@@ -180,6 +181,22 @@ describe('direct requests with model fallback', () => {
     await expect(classifyMeals(cfg, lib)).rejects.toMatchObject({ kind: 'network' });
   });
 
+  it('typicalPortions asks with the foods and validates the amounts', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(answer({ items: [{ id: 'egg', amount: 2 }] })));
+    vi.stubGlobal('fetch', fetch);
+    const out = await typicalPortions(cfg, [{ item: lib[0] }]);
+    expect([...out]).toEqual([['egg', 2]]);
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body));
+    expect(body.contents[0].parts[0].text).toContain('"id":"egg"');
+    expect(body.generationConfig.responseSchema.properties.items.items.required).toEqual(['id', 'amount']);
+  });
+
+  it('typicalPortions falls back to the next model too', async () => {
+    const models = stubFetch({ status: 503, body: '' }, { status: 200, body: answer({ items: [{ id: 'egg', amount: 2 }] }) });
+    await typicalPortions(cfg, [{ item: lib[0] }]);
+    expect(models).toEqual([MAIN, LITE]);
+  });
+
   it('recommendMeals validates the options', async () => {
     stubFetch({ status: 200, body: answer({ options: [{ title: 'חביתה', items: [{ name: 'ביצה', quantity: '2', calories: 146, protein: 12, libraryItemId: 'egg' }] }] }) });
     const out = await recommendMeals(cfg, { meal: 'breakfast', budget: 400, library: lib, eatenToday: [], mode: 'library', exclude: [] });
@@ -248,6 +265,18 @@ describe('security', () => {
       expect(req.body).not.toContain(KEY);
       expect(req.headers['x-goog-api-key']).toBe(KEY);
     }
+  });
+
+  it('the usual-serving request keeps the key in its header too', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(answer({ items: [{ id: 'egg', amount: 1 }] })));
+    vi.stubGlobal('fetch', fetch);
+    await typicalPortions(secure, [{ item: lib[0] }]);
+    vi.unstubAllGlobals();
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).not.toContain(KEY);
+    expect(new URL(url).host).toBe('generativelanguage.googleapis.com');
+    expect(String(init?.body)).not.toContain(KEY);
+    expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe(KEY);
   });
 
   it('the connection test keeps the key out of its URL too', async () => {

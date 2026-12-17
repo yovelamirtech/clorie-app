@@ -15,6 +15,7 @@ export {
   parseRecommendResponse,
   recommendMeals,
   testConnection,
+  typicalPortions,
 } from './gemini';
 export {
   AiError,
@@ -24,3 +25,4 @@ export {
   type Correction,
   type FoodResult, type HttpRequest, type Question } from './food';
 export { OVER_TARGET_BUDGET, type MealOption, type RecommendRequest } from './recommend';
+export type { PortionFood } from './portionRatio';
