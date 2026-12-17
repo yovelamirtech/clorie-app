@@ -200,6 +200,23 @@ describe('TodayScreen', () => {
       expect(screen.getByRole('button', { expanded: true }).textContent).toContain('תפוח');
     });
 
+    it('adds library foods in amounts typed, without the AI, and teaches them the meal', async () => {
+      const calls = stubNetwork(() => gemini(okResult));
+      const library = [libItem('pasta', { name: 'פסטה', unit: '100 גרם', caloriesPerUnit: 150, mealTypes: ['lunch'] })];
+      const { store } = await setup({ library });
+      fireEvent.click(btn(/הוסף רישום/));
+      const dialog = screen.getByRole('dialog', { name: 'הוספת רישום' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'חיפוש במאגר' }), { target: { value: 'פסטה' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: /^פסטה/ }));
+      fireEvent.change(within(dialog).getByLabelText('כמה פסטה'), { target: { value: '200' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'הוספה' }));
+      await flush();
+      expect(calls).toHaveLength(0);
+      expect(store().entries[0]).toMatchObject({ title: 'פסטה', mealType: 'breakfast', computedLocally: true, items: [{ quantity: '200 גרם', calories: 300, libraryItemId: 'pasta' }] });
+      expect(store().library[0].mealTypes).toEqual(['breakfast', 'lunch']);
+      expect(screen.getByRole('button', { expanded: true }).textContent).toContain('פסטה');
+    });
+
     it('can be cancelled', async () => {
       const { store } = await setup();
       fireEvent.click(btn(/הוסף רישום/));

@@ -10,6 +10,9 @@ import {
   portionRow,
   portionRows,
   portionTitle,
+  partMeasure,
+  partRow,
+  findPortionFoods,
   savedShares,
   setShare,
   sharesFromAmounts,
@@ -192,6 +195,40 @@ describe('portionRow', () => {
     const rows = portionRows([pasta, sauce], [0.6, 0.4], 500);
     expect(rows.map((r) => r.quantity)).toEqual(['200 גרם מבושלת', 'מצקת וחצי']);
     expect(portionRows([pasta], [1], -50)[0].amount).toBe(0);
+  });
+});
+
+describe('partRow', () => {
+  it('takes an amount in what the food is measured by', () => {
+    expect(partRow(pasta, 180)).toEqual({ quantity: '180 גרם מבושלת', amount: 1.8, calories: 270, protein: 9.9 });
+    expect(partRow(sauce, 1.5)).toMatchObject({ quantity: 'מצקת וחצי', calories: 180 });
+    expect(partRow(sauce, 1.3)).toMatchObject({ quantity: '1.3 מצקות', calories: 156 });
+    expect(partRow(sauce, 0.4)).toMatchObject({ quantity: '0.4 מצקת', calories: 48 });
+    expect(partRow(sauce, -2)).toMatchObject({ amount: 0, calories: 0 });
+  });
+
+  it('reads back a decimal amount it writes', () => {
+    const row = partRow(sauce, 1.3);
+    expect(perLibraryUnit(row.quantity, row.calories, row.protein, 'מצקת')?.caloriesPerUnit).toBe(120);
+  });
+
+  it('says what each food is measured by', () => {
+    expect(partMeasure(pasta)).toEqual({ label: 'גרם מבושלת', perUnit: 100, counted: false });
+    expect(partMeasure(sauce)).toEqual({ label: 'מצקת', perUnit: 1, counted: true });
+    expect(partMeasure({ item: item('יוגורט', 'גביע (200 גרם)', 120) })).toEqual({ label: 'גביע', perUnit: 1, counted: true });
+  });
+});
+
+describe('findPortionFoods', () => {
+  const lib = [pasta.item, sauce.item, cheese.item, item('מים', 'כוס', 0), { ...item('x', 'כף', 10), name: 'Pesto', aliases: ['רוטב ירוק'] }];
+  it('finds by name or alias, any case, without excluded or calorie-less foods', () => {
+    expect(findPortionFoods(lib, '  ', [], 6)).toEqual([]);
+    expect(findPortionFoods(lib, 'pesto', [], 6).map((i) => i.id)).toEqual(['x']);
+    expect(findPortionFoods(lib, 'רוטב', [], 6).map((i) => i.id)).toEqual(['x']);
+    expect(findPortionFoods(lib, 'פ', [], 6).map((i) => i.id)).toEqual(['פסטה', 'פרמזן']);
+    expect(findPortionFoods(lib, 'פ', ['פרמזן'], 6).map((i) => i.id)).toEqual(['פסטה']);
+    expect(findPortionFoods(lib, 'פ', [], 1).map((i) => i.id)).toEqual(['פסטה']);
+    expect(findPortionFoods(lib, 'מים', [], 6)).toEqual([]);
   });
 });
 
