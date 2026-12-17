@@ -6,7 +6,6 @@ import { entryCalories, entryTime, fmt1, fmtInt, parseNum } from '../utils/commo
 import { todayKey } from '../utils/dates';
 import { MEAL_LABELS, MEAL_TYPES, mealBudget, mealByTime } from '../utils/meals';
 import {
-  canPortion,
   evenShares,
   historyShares,
   partName,
@@ -20,12 +19,10 @@ import {
   type PortionPart,
 } from '../utils/portion';
 import { Dialog } from './Dialog';
-import { Close } from './Icons';
+import { LibraryPicker, PickedFood } from './LibraryPicker';
 
 /** Most foods in one portion. */
 export const MAX_PARTS = 4;
-/** Most search results shown at once. */
-const MAX_MATCHES = 6;
 
 /** Where the ratio between the foods came from. */
 type RatioSource = 'single' | 'history' | 'ai' | 'loading' | 'even';
@@ -46,9 +43,6 @@ const SOURCE_TEXT: Record<Exclude<RatioSource, 'single' | 'loading'>, string> = 
   even: 'חלוקה שווה.',
 };
 
-const matches = (item: LibraryItem, q: string) =>
-  item.name.toLowerCase().includes(q) || item.aliases.some((a) => a.toLowerCase().includes(q));
-
 /**
  * "הרכב מנה": the user picks foods from the library and a calorie budget, and gets how much of each to
  * take, in each food's own unit. The ratio between them comes from the entries where they were eaten
@@ -58,7 +52,6 @@ export function PortionComposer({ date, dayEntries, target, marked, onSubmit, on
   const { library, entries, settings, ui, actions } = useStore();
   const [parts, setParts] = useState<PortionPart[]>([]);
   const [ratio, setRatio] = useState<Ratio>({ source: 'single', shares: [] });
-  const [query, setQuery] = useState('');
   const [meal, setMeal] = useState<MealType>(() => marked ?? mealByTime(new Date()));
   // Bumped on every change of foods, so an answer for foods no longer picked is dropped.
   const request = useRef(0);
@@ -75,10 +68,6 @@ export function PortionComposer({ date, dayEntries, target, marked, onSubmit, on
   const total = rows.reduce((s, r) => s + r.calories, 0);
   const protein = rows.reduce((s, r) => s + r.protein, 0);
 
-  const q = query.trim().toLowerCase();
-  const found = q
-    ? library.filter((i) => canPortion(i) && !parts.some((p) => p.item.id === i.id) && matches(i, q)).slice(0, MAX_MATCHES)
-    : [];
 
   /** New foods: work out their ratio again. */
   const changeParts = (next: PortionPart[]) => {
@@ -107,7 +96,6 @@ export function PortionComposer({ date, dayEntries, target, marked, onSubmit, on
   };
 
   const add = (item: LibraryItem) => {
-    setQuery('');
     changeParts([...parts, { item, variant: item.variants?.find((v) => v.caloriesPerUnit > 0) }]);
   };
 
@@ -151,35 +139,13 @@ export function PortionComposer({ date, dayEntries, target, marked, onSubmit, on
         <ul className="list-none mt-3 p-0 flex flex-col gap-2">
           {parts.map((p, i) => {
             const row = rows[i];
-            const variants = p.item.variants?.filter((v) => v.caloriesPerUnit > 0) ?? [];
             return (
               <li key={p.item.id} className="border border-border rounded-app px-3 py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="flex-1 min-w-0 font-semibold">{p.item.name}</span>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    aria-label={`הסרת ${p.item.name}`}
-                    onClick={() => changeParts(parts.filter((_, j) => j !== i))}
-                  >
-                    <Close size={16} />
-                  </button>
-                </div>
-                {variants.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5 mt-1 chips-sm" role="group" aria-label={`סוג של ${p.item.name}`}>
-                    {variants.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        className={`chip ${p.variant?.id === v.id ? 'chip-on' : ''}`}
-                        aria-pressed={p.variant?.id === v.id}
-                        onClick={() => setParts(parts.map((x, j) => (j === i ? { ...x, variant: v } : x)))}
-                      >
-                        {v.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <PickedFood
+                  part={p}
+                  onVariant={(v) => setParts(parts.map((x, j) => (j === i ? { ...x, variant: v } : x)))}
+                  onRemove={() => changeParts(parts.filter((_, j) => j !== i))}
+                />
                 <div className="flex justify-between items-baseline gap-2 mt-1">
                   <span className="font-medium" data-testid="portion-quantity">{row.quantity}</span>
                   <span className="text-muted text-[0.85rem]">
@@ -220,25 +186,12 @@ export function PortionComposer({ date, dayEntries, target, marked, onSubmit, on
 
       {parts.length < MAX_PARTS && (
         <div className="mt-3">
-          <input
-            className="input"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+          <LibraryPicker
+            library={library}
+            exclude={parts.map((p) => p.item.id)}
             placeholder={parts.length ? 'להוסיף עוד מהמאגר' : 'מה במנה? חיפוש במאגר'}
-            aria-label="חיפוש במאגר"
+            onPick={add}
           />
-          {q && (
-            <ul className="list-none mt-1.5 p-0 flex flex-col">
-              {found.map((item) => (
-                <li key={item.id}>
-                  <button type="button" className="w-full text-start px-2 py-2 border-0 border-b border-border bg-transparent cursor-pointer" onClick={() => add(item)}>
-                    {item.name} <span className="text-muted text-[0.85rem]">· {item.unit}</span>
-                  </button>
-                </li>
-              ))}
-              {!found.length && <li className="hint">לא נמצא במאגר.</li>}
-            </ul>
-          )}
         </div>
       )}
 

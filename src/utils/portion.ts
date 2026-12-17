@@ -99,44 +99,69 @@ for (const [plural, singular] of Object.entries(SINGULAR)) PLURAL[singular] ??= 
 // Fractions in words: "¼" next to a number shows in the wrong order in right-to-left text.
 const FRACTION_WORDS: Record<number, string> = { 0.25: 'רבע', 0.5: 'חצי', 0.75: 'שלושה רבעים' };
 
-/** "רבע כוס", "שלושה רבעי כוס", "1 כוס", "כוס וחצי", "2 כוסות", "2 כוסות ורבע". `amount` is in quarters. */
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * "רבע כוס", "שלושה רבעי כוס", "1 כוס", "כוס וחצי", "2 כוסות", "2 כוסות ורבע"; an amount that isn't in
+ * quarters as a decimal number ("1.3 כוסות").
+ */
 function countQuantity(amount: number, unit: string): string {
   const whole = Math.floor(amount);
+  const words = unit.split(' ');
+  const plural = PLURAL[words[0]] ? [PLURAL[words[0]], ...words.slice(1)].join(' ') : unit;
+  if (!Number.isInteger(amount * 4)) return `${round2(amount)} ${amount > 1 ? plural : unit}`;
   const frac = FRACTION_WORDS[amount - whole];
   if (amount === 0.75) return `שלושה רבעי ${unit}`;
   if (whole === 0 && frac) return `${frac} ${unit}`;
   if (whole <= 1) return frac ? `${unit} ו${frac}` : `${whole} ${unit}`;
-  const words = unit.split(' ');
-  const plural = PLURAL[words[0]] ? [PLURAL[words[0]], ...words.slice(1)].join(' ') : unit;
   return frac ? `${whole} ${plural} ו${frac}` : `${whole} ${plural}`;
 }
 
 /**
- * How much of a part has `calories`, rounded down so it never goes over, in the unit the user measures
- * it by: grams or ml for an item per weight or volume ("100 גרם" → "180 גרם", to 10, or to 5 under
- * 100), otherwise quarters of its unit ("כוס" → "כוס ושלושה רבעים"). A weight in brackets only explains a
- * counted unit ("גביע (200 גרם)" is counted in cups), so it's left out of the quantity.
+ * What the user measures a part by: grams or ml for an item per weight or volume ("100 גרם מבושלת" →
+ * "גרם מבושלת", 100 of them in one library unit), otherwise its unit itself ("מצקת"). A weight in brackets
+ * only explains a counted unit ("גביע (200 גרם)" is counted in cups), so it's left out.
  */
-export function portionRow(part: PortionPart, calories: number): PortionRow {
-  const values = partValues(part);
+export function partMeasure(part: PortionPart): { label: string; perUnit: number; counted: boolean } {
   const unit = part.item.unit.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim() || 'מנה';
-  const units = values.calories > 0 && calories > 0 ? calories / values.calories : 0;
   // Only a unit that is a weight or volume itself; "חבילה 100 גרם" is counted in packs.
   const measured = unit.replace(/^\d+(?:[.,]\d+)?\s*-?\s*/, '');
   const measure = unitMeasure(measured.split(' ')[0]) ? unitMeasure(unit) : null;
-  let amount: number;
-  let quantity: string;
-  if (measure) {
-    const total = units * measure.amount;
-    const size = floorTo(total, total >= 100 ? 10 : 5);
-    amount = size / measure.amount;
-    // "100 גרם מבושל" → "180 גרם מבושל"; "גרם" → "180 גרם".
-    quantity = `${size} ${measured}`;
-  } else {
-    amount = floorTo(units, 0.25);
-    quantity = countQuantity(amount, unit);
-  }
+  return measure ? { label: measured, perUnit: measure.amount, counted: false } : { label: unit, perUnit: 1, counted: true };
+}
+
+/**
+ * A part in the amount the user measures it by (see partMeasure): 180 for "180 גרם מבושלת" of an item
+ * per "100 גרם מבושלת", 1.5 for "מצקת וחצי" of an item per "מצקת".
+ */
+export function partRow(part: PortionPart, measured: number): PortionRow {
+  const values = partValues(part);
+  const { label, perUnit, counted } = partMeasure(part);
+  const amount = Math.max(0, measured) / perUnit;
+  const quantity = counted ? countQuantity(amount, label) : `${round2(Math.max(0, measured))} ${label}`;
   return { quantity, amount, calories: Math.round(amount * values.calories), protein: round1(amount * values.protein) };
+}
+
+/**
+ * How much of a part has `calories`, rounded down so it never goes over: grams or ml to 10, or to 5
+ * under 100 ("100 גרם" → "180 גרם"), and other units in quarters ("כוס" → "כוס ושלושה רבעים").
+ */
+export function portionRow(part: PortionPart, calories: number): PortionRow {
+  const values = partValues(part);
+  const { perUnit, counted } = partMeasure(part);
+  const units = values.calories > 0 && calories > 0 ? calories / values.calories : 0;
+  if (counted) return partRow(part, floorTo(units, 0.25));
+  const total = units * perUnit;
+  return partRow(part, floorTo(total, total >= 100 ? 10 : 5));
+}
+
+/** Library foods that can take an amount, matching `query` by name or alias; `exclude` are item ids already picked. */
+export function findPortionFoods(library: LibraryItem[], query: string, exclude: string[], limit: number): LibraryItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return library
+    .filter((i) => canPortion(i) && !exclude.includes(i.id) && (i.name.toLowerCase().includes(q) || i.aliases.some((a) => a.toLowerCase().includes(q))))
+    .slice(0, limit);
 }
 
 /** The rows for a budget split by `shares`. */

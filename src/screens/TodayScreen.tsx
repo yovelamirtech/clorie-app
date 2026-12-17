@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { canCorrect, canRecalc, type AddFlow } from '../hooks/addFlow';
 import type { SuggestFlow } from '../hooks/suggestFlow';
 import { useStore } from '../store/store';
-import type { MealType } from '../types';
+import type { Entry, MealType } from '../types';
 import { todayKey } from '../utils/dates';
 import { entryTime, fmt1, sumCalories, sumProtein } from '../utils/common';
 import { learnMealType } from '../utils/meals';
@@ -70,6 +70,18 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
     }
     setFlashId(entry.id);
     return entry.id;
+  };
+
+  /** Add an entry worked out here, open it, and teach its meal to the library foods in it. */
+  const addOpened = (entry: Entry) => {
+    actions.addEntry(entry);
+    const ids = new Set(entry.items.flatMap((i) => (i.libraryItemId ? [i.libraryItemId] : [])));
+    if (entry.mealType && ids.size) {
+      const mealType = entry.mealType;
+      actions.updateLibrary((l) => learnMealType(l, ids, mealType));
+    }
+    setExpandedId(entry.id);
+    setFlashId(entry.id);
   };
 
   // A freshly added entry opens and flashes briefly.
@@ -197,16 +209,9 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
           marked={meal}
           onCancel={() => setComposing(false)}
           onSubmit={(entry) => {
-            actions.addEntry(entry);
-            if (entry.mealType) {
-              const ids = new Set(entry.items.flatMap((i) => (i.libraryItemId ? [i.libraryItemId] : [])));
-              const mealType = entry.mealType;
-              actions.updateLibrary((l) => learnMealType(l, ids, mealType));
-            }
+            addOpened(entry);
             setComposing(false);
             setMeal(null);
-            setExpandedId(entry.id);
-            setFlashId(entry.id);
           }}
         />
       )}
@@ -214,12 +219,11 @@ export function TodayScreen({ date, onDateChange, flow, suggest }: Props) {
       {addingManual && (
         <ManualEntryForm
           date={date}
+          library={library}
           onCancel={() => setAddingManual(false)}
           onSubmit={(entry) => {
-            actions.addEntry(entry);
+            addOpened(entry);
             setAddingManual(false);
-            setExpandedId(entry.id);
-            setFlashId(entry.id);
           }}
         />
       )}
