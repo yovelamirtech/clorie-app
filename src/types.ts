@@ -12,6 +12,9 @@ export type Settings = {
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
+/** A usual serving of some library foods eaten together, as the AI gave it: each food's amount in its unit at the time. */
+export type TypicalPortion = { itemId: string; unit: string; amount: number }[];
+
 /** One version of a food whose value depends on its size or where it's from ("קטן", "ביתי", "מקדונלדס"). */
 export type LibraryVariant = {
   id: string;

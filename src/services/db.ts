@@ -1,5 +1,5 @@
 import { createStore, get, set, setMany, clear } from 'idb-keyval';
-import type { AiJobs, Entry, LibraryItem, QueueItem, Settings, WeightEntry } from '../types';
+import type { AiJobs, Entry, LibraryItem, QueueItem, Settings, TypicalPortion, WeightEntry } from '../types';
 import { seedLibrary } from '../store/seed';
 import { PROVIDER } from '../ai';
 
@@ -14,7 +14,11 @@ export const defaultSettings = (): Settings => ({
   onboardingDone: false,
 });
 
-export type UiPrefs = { installBannerDismissed?: boolean };
+export type UiPrefs = {
+  installBannerDismissed?: boolean;
+  /** Usual servings the AI gave for portions the user put together, by their item ids, sorted and joined with ",". Not backed up. */
+  typicalPortions?: Record<string, TypicalPortion>;
+};
 
 export type AppData = {
   settings: Settings;

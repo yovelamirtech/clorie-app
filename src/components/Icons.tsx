@@ -36,3 +36,5 @@ export const Calendar = ({ size = 18 }: P) =>
   svg(size, <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4" /><path d="M8 3v4" /><path d="M3 10h18" /></>);
 export const Scale = ({ size = 18 }: P) =>
   svg(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M8.5 9a5 5 0 0 1 7 0" /><path d="m12 9.5 1.5-1.5" /></>);
+export const Bowl = ({ size = 18 }: P) =>
+  svg(size, <><path d="M3 11h18a9 9 0 0 1-18 0Z" /><path d="M8 7c0-1.5 1-2 1-3.5" /><path d="M13 7c0-1.5 1-2 1-3.5" /></>);
